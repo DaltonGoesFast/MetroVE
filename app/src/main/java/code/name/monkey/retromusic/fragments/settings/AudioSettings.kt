@@ -32,6 +32,7 @@ import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_DAYS
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_HEALTH
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_START
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_STOP
+import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_REQUIRE_JACK
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_VOLUME
 import code.name.monkey.retromusic.R
 import code.name.monkey.retromusic.VOLUME_EQUALIZATION
@@ -146,6 +147,16 @@ class AudioSettings : AbsSettingsFragment() {
             listView.post {
                 if (!isAdded) return@post
                 refreshPlaybackSchedule()
+            }
+            true
+        }
+        findPreference<Preference>(PLAYBACK_SCHEDULE_REQUIRE_JACK)?.setOnPreferenceChangeListener { _, _ ->
+            listView.post {
+                if (!isAdded) return@post
+                refreshPlaybackSchedule()
+                if (PlaybackSchedule.shouldBePlaying() && PreferenceUtil.playbackScheduleResume) {
+                    PlaybackScheduleScheduler.enforce(requireContext(), applyNow = false)
+                }
             }
             true
         }

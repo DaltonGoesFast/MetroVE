@@ -32,6 +32,9 @@ object PlaybackSchedule {
     val volumePercent: Int
         get() = PreferenceUtil.playbackScheduleVolumePercent
 
+    val requireJack: Boolean
+        get() = PreferenceUtil.playbackScheduleRequireJack
+
     private val daysMask: Int
         get() = PreferenceUtil.playbackScheduleDays
 
@@ -156,7 +159,11 @@ object PlaybackSchedule {
 
     fun statusSummary(context: Context): String {
         val detail = context.getString(
-            R.string.pref_summary_playback_schedule,
+            if (requireJack) {
+                R.string.pref_summary_playback_schedule
+            } else {
+                R.string.pref_summary_playback_schedule_any_output
+            },
             volumePercent
         )
         if (!isEnabled) return detail

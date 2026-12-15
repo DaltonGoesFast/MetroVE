@@ -302,15 +302,20 @@ class MusicService : MediaBrowserServiceCompat(),
             when (intent.getIntExtra("state", -1)) {
                 0 -> {
                     if (PlaybackSchedule.shouldBePlaying()) {
-                        pausedByUnplug = true
-                        pause(clearScheduleResume = false)
-                        PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+                        if (PlaybackSchedule.requireJack) {
+                            pausedByUnplug = true
+                            pause(clearScheduleResume = false)
+                            PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+                        }
                     } else {
                         pause()
                     }
                 }
                 1 -> {
-                    if (PlaybackSchedule.shouldBePlaying() && pausedByUnplug) {
+                    if (PlaybackSchedule.shouldBePlaying() &&
+                        PlaybackSchedule.requireJack &&
+                        pausedByUnplug
+                    ) {
                         pausedByUnplug = false
                         applyScheduleVolume()
                         PlaybackSchedule.recordStart()
@@ -761,7 +766,12 @@ class MusicService : MediaBrowserServiceCompat(),
                 }
             }
 
-            TOGGLE_HEADSET, PLAYBACK_SCHEDULE -> registerHeadsetEvents()
+            TOGGLE_HEADSET, PLAYBACK_SCHEDULE, PLAYBACK_SCHEDULE_REQUIRE_JACK -> {
+                registerHeadsetEvents()
+                if (key == PLAYBACK_SCHEDULE_REQUIRE_JACK) {
+                    onScheduleJackRequirementChanged()
+                }
+            }
             PLAYBACK_SCHEDULE_VOLUME -> {
                 if (PlaybackSchedule.shouldBePlaying()) {
                     applyScheduleVolume()
@@ -934,7 +944,7 @@ class MusicService : MediaBrowserServiceCompat(),
 
     @Synchronized
     fun play() {
-        if (PlaybackSchedule.shouldBePlaying() && !isWiredHeadsetConnected()) {
+        if (scheduleBlocksWithoutJack()) {
             pausedByUnplug = true
             playbackScheduleResume = true
             PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
@@ -1350,7 +1360,7 @@ class MusicService : MediaBrowserServiceCompat(),
                 repeatMode = REPEAT_MODE_ALL
             }
             playbackScheduleResume = true
-            if (!isWiredHeadsetConnected()) {
+            if (PlaybackSchedule.requireJack && !isWiredHeadsetConnected()) {
                 pausedByUnplug = true
                 PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
                 return
@@ -1361,6 +1371,25 @@ class MusicService : MediaBrowserServiceCompat(),
             play()
         } catch (e: Exception) {
             logE(e)
+        }
+    }
+
+    private fun scheduleBlocksWithoutJack(): Boolean {
+        return PlaybackSchedule.shouldBePlaying() &&
+            PlaybackSchedule.requireJack &&
+            !isWiredHeadsetConnected()
+    }
+
+    private fun onScheduleJackRequirementChanged() {
+        if (!PlaybackSchedule.shouldBePlaying()) return
+        if (PlaybackSchedule.requireJack) {
+            if (isPlaying && !isWiredHeadsetConnected()) {
+                pausedByUnplug = true
+                pause(clearScheduleResume = false)
+                PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+            }
+        } else if (pausedByUnplug) {
+            serviceScope.launch { beginScheduledPlayback() }
         }
     }
 
@@ -1571,7 +1600,7 @@ class MusicService : MediaBrowserServiceCompat(),
     }
 
     private fun registerHeadsetEvents() {
-        val needReceiver = isHeadsetPlugged || playbackSchedule
+        val needReceiver = isHeadsetPlugged || (playbackSchedule && PlaybackSchedule.requireJack)
         if (needReceiver && !headsetReceiverRegistered) {
             registerReceiver(headsetReceiver, headsetReceiverIntentFilter)
             headsetReceiverRegistered = true

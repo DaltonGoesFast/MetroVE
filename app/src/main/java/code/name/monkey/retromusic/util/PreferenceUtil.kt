@@ -690,6 +690,10 @@ object PreferenceUtil {
             putInt(PLAYBACK_SCHEDULE_VOLUME, value.coerceIn(0, 100))
         }
 
+    /** When true, scheduled playback starts and continues only with a wired headphone jack. */
+    val playbackScheduleRequireJack
+        get() = sharedPreferences.getBoolean(PLAYBACK_SCHEDULE_REQUIRE_JACK, true)
+
     var playbackScheduleLastStart
         get() = sharedPreferences.getLong(PLAYBACK_SCHEDULE_LAST_START, 0L)
         set(value) = sharedPreferences.edit { putLong(PLAYBACK_SCHEDULE_LAST_START, value) }
