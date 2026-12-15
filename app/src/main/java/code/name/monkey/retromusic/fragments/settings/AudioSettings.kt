@@ -30,6 +30,7 @@ import code.name.monkey.retromusic.EQUALIZER
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_HEALTH
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_REQUIRE_JACK
+import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_SHUFFLE_LIBRARY
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_VOLUME
 import code.name.monkey.retromusic.R
 import code.name.monkey.retromusic.VOLUME_EQUALIZATION
@@ -127,6 +128,13 @@ class AudioSettings : AbsSettingsFragment() {
                 }
         }
         findPreference<Preference>(PLAYBACK_SCHEDULE_VOLUME)?.setOnPreferenceChangeListener { _, _ ->
+            listView.post {
+                if (!isAdded) return@post
+                refreshPlaybackSchedule()
+            }
+            true
+        }
+        findPreference<Preference>(PLAYBACK_SCHEDULE_SHUFFLE_LIBRARY)?.setOnPreferenceChangeListener { _, _ ->
             listView.post {
                 if (!isAdded) return@post
                 refreshPlaybackSchedule()

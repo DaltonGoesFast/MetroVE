@@ -144,6 +144,7 @@ const val PLAYBACK_SCHEDULE_HOURS_DEFAULT =
 const val PLAYBACK_SCHEDULE_RESUME = "playback_schedule_resume"
 const val PLAYBACK_SCHEDULE_VOLUME = "playback_schedule_volume"
 const val PLAYBACK_SCHEDULE_REQUIRE_JACK = "playback_schedule_require_jack"
+const val PLAYBACK_SCHEDULE_SHUFFLE_LIBRARY = "playback_schedule_shuffle_library"
 const val PLAYBACK_SCHEDULE_HEALTH = "playback_schedule_health"
 const val PLAYBACK_SCHEDULE_LAST_START = "playback_schedule_last_start"
 const val PLAYBACK_SCHEDULE_LAST_STOP = "playback_schedule_last_stop"

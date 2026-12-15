@@ -20,7 +20,7 @@ class PlaybackScheduleReceiver : BroadcastReceiver() {
                 PlaybackScheduleScheduler.schedule(context)
                 if (PlaybackSchedule.shouldBePlaying()) {
                     PreferenceUtil.playbackScheduleResume = true
-                    PlaybackScheduleScheduler.startPlayback(context)
+                    PlaybackScheduleScheduler.startPlayback(context, freshSession = true)
                 }
             }
 

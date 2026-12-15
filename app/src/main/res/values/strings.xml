@@ -418,6 +418,10 @@
     <string name="pref_title_playback_schedule">Play on a schedule</string>
     <string name="pref_summary_playback_schedule">Each day has its own hours. The current queue repeats until that day\'s stop time. If nothing is queued, the whole library plays. Music plays only through the headphone jack, held at %1$d%% volume. A pause holds until the next start time.</string>
     <string name="pref_summary_playback_schedule_any_output">Each day has its own hours. The current queue repeats until that day\'s stop time. If nothing is queued, the whole library plays. Music plays through any output, held at %1$d%% volume. A pause holds until the next start time.</string>
+    <string name="pref_summary_playback_schedule_shuffle">Each day has its own hours. Each session replaces the queue with the whole library, shuffled, and repeats until that day\'s stop time. Music plays only through the headphone jack, held at %1$d%% volume. A pause holds until the next start time.</string>
+    <string name="pref_summary_playback_schedule_shuffle_any_output">Each day has its own hours. Each session replaces the queue with the whole library, shuffled, and repeats until that day\'s stop time. Music plays through any output, held at %1$d%% volume. A pause holds until the next start time.</string>
+    <string name="pref_title_playback_schedule_shuffle_library">Shuffle the whole library</string>
+    <string name="pref_summary_playback_schedule_shuffle_library">When a scheduled session starts, clear the queue and play every song, shuffled</string>
     <string name="pref_title_playback_schedule_require_jack">Require headphone jack</string>
     <string name="pref_summary_playback_schedule_require_jack">Scheduled music plays only while headphones are plugged in</string>
     <string name="pref_title_playback_schedule_start">Start time</string>

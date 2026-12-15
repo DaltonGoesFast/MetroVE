@@ -42,6 +42,9 @@ object PlaybackSchedule {
     val requireJack: Boolean
         get() = PreferenceUtil.playbackScheduleRequireJack
 
+    val shuffleLibrary: Boolean
+        get() = PreferenceUtil.playbackScheduleShuffleLibrary
+
     fun dayPreferenceKey(dayOfWeek: Int): String {
         return "playback_schedule_day_${dayOfWeek - Calendar.SUNDAY}"
     }
@@ -127,14 +130,13 @@ object PlaybackSchedule {
     }
 
     fun statusSummary(context: Context): String {
-        val detail = context.getString(
-            if (requireJack) {
-                R.string.pref_summary_playback_schedule
-            } else {
-                R.string.pref_summary_playback_schedule_any_output
-            },
-            volumePercent
-        )
+        val detailRes = when {
+            shuffleLibrary && requireJack -> R.string.pref_summary_playback_schedule_shuffle
+            shuffleLibrary -> R.string.pref_summary_playback_schedule_shuffle_any_output
+            requireJack -> R.string.pref_summary_playback_schedule
+            else -> R.string.pref_summary_playback_schedule_any_output
+        }
+        val detail = context.getString(detailRes, volumePercent)
         if (!isEnabled) return detail
         val now = System.currentTimeMillis()
         val headline = if (shouldBePlaying(now)) {

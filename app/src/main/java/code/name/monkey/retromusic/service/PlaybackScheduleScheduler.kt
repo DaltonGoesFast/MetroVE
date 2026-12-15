@@ -41,8 +41,11 @@ object PlaybackScheduleScheduler {
         schedule(context)
         if (PlaybackSchedule.shouldBePlaying()) {
             if (applyNow || PreferenceUtil.playbackScheduleResume) {
+                // A window that was already running keeps its queue. Opening the
+                // window (or enabling the schedule while it is open) is a new session.
+                val freshSession = applyNow && !PreferenceUtil.playbackScheduleResume
                 PreferenceUtil.playbackScheduleResume = true
-                startPlayback(context)
+                startPlayback(context, freshSession)
             }
         } else if (applyNow || PreferenceUtil.playbackScheduleResume) {
             pausePlayback(context)
@@ -73,7 +76,7 @@ object PlaybackScheduleScheduler {
         cancelOne(alarmManager, app, ACTION_PAUSE, REQUEST_PAUSE)
     }
 
-    fun startPlayback(context: Context) {
+    fun startPlayback(context: Context, freshSession: Boolean = false) {
         val app = context.applicationContext
         try {
             val handoff = app.getSystemService<PowerManager>()
@@ -86,6 +89,7 @@ object PlaybackScheduleScheduler {
         }
         val intent = Intent(app, MusicService::class.java).apply {
             action = MusicService.ACTION_SCHEDULE_PLAY
+            putExtra(MusicService.EXTRA_SCHEDULE_FRESH_SESSION, freshSession)
         }
         try {
             ContextCompat.startForegroundService(app, intent)
