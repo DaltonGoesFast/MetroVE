@@ -2,12 +2,9 @@ package code.name.monkey.retromusic.service
 
 import android.content.Context
 import android.media.audiofx.AudioEffect
-import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import androidx.annotation.RequiresApi
 import code.name.monkey.retromusic.model.Song
 import code.name.monkey.retromusic.util.PreferenceUtil
 import code.name.monkey.retromusic.util.logD
@@ -28,7 +25,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
-import kotlin.math.log10
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -60,11 +56,6 @@ object VolumeEqualizer {
 
     @Volatile
     private var running = false
-
-    @Volatile
-    private var mode = Mode.UNKNOWN
-
-    private enum class Mode { UNKNOWN, EFFECT, PLAYER_VOLUME }
 
     fun attach(context: Context) {
         ensureCache(context)
@@ -270,58 +261,46 @@ object VolumeEqualizer {
         }
     }
 
+    /**
+     * Apply gain without changing timbre.
+     * Loud tracks are turned down with MediaPlayer volume only (transparent).
+     * Quiet tracks may use LoudnessEnhancer for boost — never a DynamicsProcessing
+     * limiter, which was making music sound thin and compressed.
+     */
     private fun push(sessionId: Int, session: SessionEq, gainDb: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && tryEffect(sessionId, session, gainDb)) {
-            session.gainDb = gainDb
-            updateFactor(sessionId, session, 1f)
-            return
-        }
-        mode = Mode.PLAYER_VOLUME
-        val (factor, millibels) = playerFallback(gainDb, session.peak)
-        tryEnhancer(session, sessionId, millibels)
         session.gainDb = gainDb
-        updateFactor(sessionId, session, factor)
-    }
 
-    @RequiresApi(Build.VERSION_CODES.P)
-    private fun tryEffect(sessionId: Int, session: SessionEq, gainDb: Float): Boolean {
-        if (mode == Mode.PLAYER_VOLUME) return false
-        val existing = session.effect as? DynamicsProcessing
-        if (existing != null) {
-            try {
-                DynamicsGain.update(existing, gainDb)
-                mode = Mode.EFFECT
-                return true
-            } catch (e: Exception) {
-                releaseEffect(existing)
+        if (gainDb <= 0f) {
+            if (session.effect != null) {
+                releaseEffect(session.effect)
                 session.effect = null
             }
-        } else if (session.effect != null) {
-            releaseEffect(session.effect)
-            session.effect = null
+            val factor = if (gainDb >= -0.25f) {
+                1f
+            } else {
+                10f.pow(gainDb / 20f).coerceIn(0.05f, 1f)
+            }
+            updateFactor(sessionId, session, factor)
+            return
         }
-        val created = DynamicsGain.create(sessionId, gainDb)
-        if (created == null) {
-            mode = Mode.PLAYER_VOLUME
-            logE("DynamicsProcessing unavailable; loud tracks can still be turned down")
-            return false
-        }
-        mode = Mode.EFFECT
-        session.effect = created
-        return true
+
+        // Boost: player volume cannot go above 1.0. Use a plain gain effect only.
+        updateFactor(sessionId, session, 1f)
+        val millibels = (gainDb * 100f).toInt().coerceIn(1, 1200)
+        applyEnhancer(session, sessionId, millibels)
     }
 
-    private fun tryEnhancer(session: SessionEq, sessionId: Int, millibels: Int) {
-        val existing = session.effect as? LoudnessEnhancer
+    private fun applyEnhancer(session: SessionEq, sessionId: Int, millibels: Int) {
         try {
-            if (millibels <= 0) {
-                existing?.enabled = false
-                return
-            }
+            val existing = session.effect as? LoudnessEnhancer
             if (existing != null) {
                 existing.setTargetGain(millibels)
                 existing.enabled = true
                 return
+            }
+            if (session.effect != null) {
+                releaseEffect(session.effect)
+                session.effect = null
             }
             val created = LoudnessEnhancer(sessionId)
             created.setTargetGain(millibels)
@@ -329,17 +308,11 @@ object VolumeEqualizer {
             session.effect = created
         } catch (e: Exception) {
             logE("LoudnessEnhancer: ${e.message}")
-        }
-    }
-
-    private fun playerFallback(gainDb: Float, peak: Float): Pair<Float, Int> {
-        val linear = 10f.pow(gainDb / 20f)
-        val safe = min(linear, 0.98f / peak.coerceAtLeast(0.01f))
-        return if (safe >= 1f) {
-            val db = 20f * log10(safe)
-            1f to (db * 100f).toInt().coerceIn(0, 1000)
-        } else {
-            safe.coerceIn(0.05f, 1f) to 0
+            // Fall back to peak-safe volume only (no boost beyond unity).
+            releaseEffect(session.effect)
+            session.effect = null
+            val safe = min(1f, 0.98f / session.peak.coerceAtLeast(0.01f))
+            updateFactor(sessionId, session, safe.coerceIn(0.05f, 1f))
         }
     }
 
@@ -424,54 +397,6 @@ object VolumeEqualizer {
         @Volatile var volumeFactor: Float = 1f,
         var rampJob: Job? = null,
     )
-}
-
-@RequiresApi(Build.VERSION_CODES.P)
-private object DynamicsGain {
-    fun create(sessionId: Int, gainDb: Float): DynamicsProcessing? {
-        for (channels in intArrayOf(2, 1)) {
-            try {
-                return build(sessionId, gainDb, channels)
-            } catch (e: Exception) {
-                logE("DynamicsProcessing($channels): ${e.message}")
-            }
-        }
-        return null
-    }
-
-    fun update(effect: DynamicsProcessing, gainDb: Float) {
-        effect.setInputGainAllChannelsTo(gainDb)
-    }
-
-    private fun build(sessionId: Int, gainDb: Float, channelCount: Int): DynamicsProcessing {
-        val builder = DynamicsProcessing.Config.Builder(
-            DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
-            channelCount,
-            false,
-            0,
-            false,
-            0,
-            false,
-            0,
-            true
-        )
-        builder.setPreferredFrameDuration(10f)
-        val config = builder.build()
-        config.setInputGainAllChannelsTo(gainDb)
-        for (channel in 0 until channelCount) {
-            val limiter = config.getLimiterByChannelIndex(channel)
-            limiter.setEnabled(true)
-            limiter.setAttackTime(5f)
-            limiter.setReleaseTime(80f)
-            limiter.setRatio(10f)
-            limiter.setThreshold(-1.5f)
-            limiter.setPostGain(0f)
-            config.setLimiterByChannelIndex(channel, limiter)
-        }
-        val effect = DynamicsProcessing(0, sessionId, config)
-        effect.enabled = true
-        return effect
-    }
 }
 
 private class GainCache(context: Context) {
