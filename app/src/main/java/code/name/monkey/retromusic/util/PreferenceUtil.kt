@@ -660,21 +660,10 @@ object PreferenceUtil {
     val playbackSchedule
         get() = sharedPreferences.getBoolean(PLAYBACK_SCHEDULE, false)
 
-    var playbackScheduleStartMinutes
-        get() = sharedPreferences.getInt(PLAYBACK_SCHEDULE_START, 9 * 60).coerceIn(0, 24 * 60 - 1)
-        set(value) = sharedPreferences.edit {
-            putInt(PLAYBACK_SCHEDULE_START, value.coerceIn(0, 24 * 60 - 1))
-        }
-
-    var playbackScheduleStopMinutes
-        get() = sharedPreferences.getInt(PLAYBACK_SCHEDULE_STOP, 21 * 60).coerceIn(0, 24 * 60 - 1)
-        set(value) = sharedPreferences.edit {
-            putInt(PLAYBACK_SCHEDULE_STOP, value.coerceIn(0, 24 * 60 - 1))
-        }
-
-    var playbackScheduleDays
-        get() = sharedPreferences.getInt(PLAYBACK_SCHEDULE_DAYS, 127).coerceIn(0, 127)
-        set(value) = sharedPreferences.edit { putInt(PLAYBACK_SCHEDULE_DAYS, value.coerceIn(0, 127)) }
+    var playbackScheduleHours
+        get() = sharedPreferences.getString(PLAYBACK_SCHEDULE_HOURS, null)
+            ?: PLAYBACK_SCHEDULE_HOURS_DEFAULT
+        set(value) = sharedPreferences.edit { putString(PLAYBACK_SCHEDULE_HOURS, value) }
 
     /**
      * True while scheduled playback should come back if the process is killed.

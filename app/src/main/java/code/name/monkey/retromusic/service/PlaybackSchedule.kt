@@ -8,26 +8,33 @@ import java.text.DateFormatSymbols
 import java.util.Calendar
 
 /**
- * Daily play window for an unattended player.
+ * Per-day play windows for an unattended player.
+ * A missing day is closed. Equal start and stop means that day plays all day.
  * Stop earlier than start means playback continues past midnight.
- * Equal times mean the selected days play all day.
  */
 object PlaybackSchedule {
-    const val ALL_DAYS = 127
-
     const val PROBLEM_UNPLAYABLE = "unplayable"
     const val PROBLEM_STALLED = "stalled"
     const val PROBLEM_GAVE_UP = "gave_up"
     const val PROBLEM_WAITING_JACK = "waiting_jack"
 
+    private const val LAST_MINUTE = 24 * 60 - 1
+
+    /** Monday through Sunday, matching the settings rows. Index 0 in storage is Sunday. */
+    val DAY_ORDER = intArrayOf(
+        Calendar.MONDAY,
+        Calendar.TUESDAY,
+        Calendar.WEDNESDAY,
+        Calendar.THURSDAY,
+        Calendar.FRIDAY,
+        Calendar.SATURDAY,
+        Calendar.SUNDAY,
+    )
+
+    data class DayWindow(val startMinutes: Int, val stopMinutes: Int)
+
     val isEnabled: Boolean
         get() = PreferenceUtil.playbackSchedule
-
-    val startMinutes: Int
-        get() = PreferenceUtil.playbackScheduleStartMinutes
-
-    val stopMinutes: Int
-        get() = PreferenceUtil.playbackScheduleStopMinutes
 
     val volumePercent: Int
         get() = PreferenceUtil.playbackScheduleVolumePercent
@@ -38,8 +45,9 @@ object PlaybackSchedule {
     val shuffleLibrary: Boolean
         get() = PreferenceUtil.playbackScheduleShuffleLibrary
 
-    private val daysMask: Int
-        get() = PreferenceUtil.playbackScheduleDays
+    fun dayPreferenceKey(dayOfWeek: Int): String {
+        return "playback_schedule_day_${dayOfWeek - Calendar.SUNDAY}"
+    }
 
     fun recordStart(now: Long = System.currentTimeMillis()) {
         PreferenceUtil.playbackScheduleLastStart = now
@@ -58,58 +66,23 @@ object PlaybackSchedule {
         return isEnabled && isOpenAt(now)
     }
 
-    fun isDayEnabled(dayOfWeek: Int, mask: Int = daysMask): Boolean {
-        val bit = dayOfWeek - Calendar.SUNDAY
-        if (bit !in 0..6) return false
-        return mask and (1 shl bit) != 0
+    fun windowFor(dayOfWeek: Int): DayWindow? = windowFor(dayOfWeek, windows())
+
+    fun setWindow(dayOfWeek: Int, window: DayWindow?) {
+        val index = dayOfWeek - Calendar.SUNDAY
+        if (index !in 0..6) return
+        val next = windows().toMutableList()
+        next[index] = window
+        PreferenceUtil.playbackScheduleHours = encode(next)
     }
 
-    fun isOpenAt(now: Long): Boolean {
-        val calendar = Calendar.getInstance().apply { timeInMillis = now }
-        val day = calendar.get(Calendar.DAY_OF_WEEK)
-        val minutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
-        val start = startMinutes
-        val stop = stopMinutes
-        if (start == stop) {
-            return isDayEnabled(day)
-        }
-        if (start < stop) {
-            return isDayEnabled(day) && minutes >= start && minutes < stop
-        }
-        val yesterday = if (day == Calendar.SUNDAY) Calendar.SATURDAY else day - 1
-        val late = minutes >= start && isDayEnabled(day)
-        val early = minutes < stop && isDayEnabled(yesterday)
-        return late || early
-    }
+    fun isOpenAt(now: Long): Boolean = isOpenAt(now, windows())
 
     /**
      * Next time the window opens ([wantOpen] true) or closes (false), strictly after [now].
      */
     fun nextTransition(now: Long = System.currentTimeMillis(), wantOpen: Boolean): Long? {
-        val points = intArrayOf(0, startMinutes, stopMinutes)
-        var best: Long? = null
-        for (offset in 0..8) {
-            for (minutes in points) {
-                val day = Calendar.getInstance().apply {
-                    timeInMillis = now
-                    add(Calendar.DAY_OF_YEAR, offset)
-                    set(Calendar.HOUR_OF_DAY, minutes / 60)
-                    set(Calendar.MINUTE, minutes % 60)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-                val at = day.timeInMillis
-                if (at <= now) continue
-                val open = isOpenAt(at)
-                val before = isOpenAt(at - 1000L)
-                val hit = if (wantOpen) open && !before else !open && before
-                val current = best
-                if (hit && (current == null || at < current)) {
-                    best = at
-                }
-            }
-        }
-        return best
+        return nextTransition(now, wantOpen, windows())
     }
 
     fun formatMinutes(minutes: Int): String {
@@ -134,29 +107,25 @@ object PlaybackSchedule {
         }
     }
 
-    fun daysSummary(context: Context): String {
-        val mask = daysMask
-        if (mask == ALL_DAYS) {
-            return context.getString(R.string.playback_schedule_every_day)
-        }
-        val symbols = DateFormatSymbols.getInstance().shortWeekdays
-        val names = (Calendar.SUNDAY..Calendar.SATURDAY)
-            .filter { isDayEnabled(it, mask) }
-            .map { symbols[it] }
-        if (names.isEmpty()) {
-            return context.getString(R.string.playback_schedule_no_days)
-        }
-        return names.joinToString(", ")
+    fun dayName(dayOfWeek: Int): String {
+        return DateFormatSymbols.getInstance().weekdays[dayOfWeek]
     }
 
-    fun stopSummary(context: Context): String {
-        val start = startMinutes
-        val stop = stopMinutes
-        val time = formatMinutes(stop)
-        return when {
-            start == stop -> context.getString(R.string.pref_summary_playback_schedule_all_day)
-            stop < start -> context.getString(R.string.pref_summary_playback_schedule_overnight, time)
-            else -> time
+    fun daySummary(context: Context, dayOfWeek: Int): String {
+        val window = windowFor(dayOfWeek)
+            ?: return context.getString(R.string.playback_schedule_closed)
+        if (window.startMinutes == window.stopMinutes) {
+            return context.getString(R.string.playback_schedule_all_day)
+        }
+        val range = context.getString(
+            R.string.playback_schedule_hours_range,
+            formatMinutes(window.startMinutes),
+            formatMinutes(window.stopMinutes)
+        )
+        return if (window.stopMinutes < window.startMinutes) {
+            context.getString(R.string.pref_summary_playback_schedule_overnight, range)
+        } else {
+            range
         }
     }
 
@@ -234,5 +203,98 @@ object PlaybackSchedule {
             )
         }
         return lines.joinToString("\n")
+    }
+
+    private fun windows(): List<DayWindow?> = decode(PreferenceUtil.playbackScheduleHours)
+
+    private fun windowFor(dayOfWeek: Int, windows: List<DayWindow?>): DayWindow? {
+        val index = dayOfWeek - Calendar.SUNDAY
+        if (index !in windows.indices) return null
+        return windows[index]
+    }
+
+    private fun isOpenAt(now: Long, windows: List<DayWindow?>): Boolean {
+        val calendar = Calendar.getInstance().apply { timeInMillis = now }
+        val day = calendar.get(Calendar.DAY_OF_WEEK)
+        val minutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
+        val today = windowFor(day, windows)
+        if (today != null && isInsideDay(today, minutes)) return true
+        val yesterday = if (day == Calendar.SUNDAY) Calendar.SATURDAY else day - 1
+        val previous = windowFor(yesterday, windows) ?: return false
+        return previous.startMinutes > previous.stopMinutes && minutes < previous.stopMinutes
+    }
+
+    private fun isInsideDay(window: DayWindow, minutes: Int): Boolean {
+        val start = window.startMinutes
+        val stop = window.stopMinutes
+        if (start == stop) return true
+        if (start < stop) return minutes >= start && minutes < stop
+        return minutes >= start
+    }
+
+    private fun nextTransition(now: Long, wantOpen: Boolean, windows: List<DayWindow?>): Long? {
+        var best: Long? = null
+        for (offset in 0..8) {
+            val midnight = Calendar.getInstance().apply {
+                timeInMillis = now
+                add(Calendar.DAY_OF_YEAR, offset)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val day = midnight.get(Calendar.DAY_OF_WEEK)
+            val yesterday = if (day == Calendar.SUNDAY) Calendar.SATURDAY else day - 1
+            val points = HashSet<Int>(4)
+            points.add(0)
+            windowFor(day, windows)?.let {
+                points.add(it.startMinutes)
+                points.add(it.stopMinutes)
+            }
+            windowFor(yesterday, windows)?.let { previous ->
+                if (previous.startMinutes > previous.stopMinutes) {
+                    points.add(previous.stopMinutes)
+                }
+            }
+            for (minutes in points) {
+                val at = Calendar.getInstance().apply {
+                    timeInMillis = midnight.timeInMillis
+                    set(Calendar.HOUR_OF_DAY, minutes / 60)
+                    set(Calendar.MINUTE, minutes % 60)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                if (at <= now) continue
+                val open = isOpenAt(at, windows)
+                val before = isOpenAt(at - 1000L, windows)
+                val hit = if (wantOpen) open && !before else !open && before
+                val current = best
+                if (hit && (current == null || at < current)) {
+                    best = at
+                }
+            }
+        }
+        return best
+    }
+
+    private fun decode(raw: String): List<DayWindow?> {
+        val parts = raw.split(',')
+        return List(7) { index -> decodeSlot(parts.getOrNull(index)?.trim().orEmpty()) }
+    }
+
+    private fun decodeSlot(token: String): DayWindow? {
+        if (token.isEmpty() || token == "-1") return null
+        val divider = token.indexOf('-')
+        if (divider <= 0 || divider == token.lastIndex) return null
+        val start = token.substring(0, divider).toIntOrNull() ?: return null
+        val stop = token.substring(divider + 1).toIntOrNull() ?: return null
+        if (start !in 0..LAST_MINUTE || stop !in 0..LAST_MINUTE) return null
+        return DayWindow(start, stop)
+    }
+
+    private fun encode(windows: List<DayWindow?>): String {
+        return windows.joinToString(",") { window ->
+            if (window == null) "-1" else "${window.startMinutes}-${window.stopMinutes}"
+        }
     }
 }

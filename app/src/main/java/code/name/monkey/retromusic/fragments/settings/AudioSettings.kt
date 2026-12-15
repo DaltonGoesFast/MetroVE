@@ -28,10 +28,7 @@ import code.name.monkey.appthemehelper.util.VersionUtils
 import code.name.monkey.retromusic.BLUETOOTH_PLAYBACK
 import code.name.monkey.retromusic.EQUALIZER
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE
-import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_DAYS
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_HEALTH
-import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_START
-import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_STOP
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_REQUIRE_JACK
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_SHUFFLE_LIBRARY
 import code.name.monkey.retromusic.PLAYBACK_SCHEDULE_VOLUME
@@ -45,10 +42,9 @@ import code.name.monkey.retromusic.service.PlaybackSchedule
 import code.name.monkey.retromusic.service.PlaybackScheduleScheduler
 import code.name.monkey.retromusic.service.VolumeEqScanScheduler
 import code.name.monkey.retromusic.util.NavigationUtil
+import code.name.monkey.retromusic.service.PlaybackSchedule.DayWindow
 import code.name.monkey.retromusic.util.PreferenceUtil
-import java.text.DateFormatSymbols
 import java.text.DateFormat as JavaDateFormat
-import java.util.Calendar
 import java.util.Date
 
 /**
@@ -124,25 +120,12 @@ class AudioSettings : AbsSettingsFragment() {
             }
             true
         }
-        findPreference<Preference>(PLAYBACK_SCHEDULE_START)?.setOnPreferenceClickListener {
-            showScheduleTimePicker(PreferenceUtil.playbackScheduleStartMinutes) { minutes ->
-                val wasOpen = PlaybackSchedule.shouldBePlaying()
-                PreferenceUtil.playbackScheduleStartMinutes = minutes
-                enforceScheduleAfterEdit(wasOpen)
-            }
-            true
-        }
-        findPreference<Preference>(PLAYBACK_SCHEDULE_STOP)?.setOnPreferenceClickListener {
-            showScheduleTimePicker(PreferenceUtil.playbackScheduleStopMinutes) { minutes ->
-                val wasOpen = PlaybackSchedule.shouldBePlaying()
-                PreferenceUtil.playbackScheduleStopMinutes = minutes
-                enforceScheduleAfterEdit(wasOpen)
-            }
-            true
-        }
-        findPreference<Preference>(PLAYBACK_SCHEDULE_DAYS)?.setOnPreferenceClickListener {
-            showScheduleDaysDialog()
-            true
+        PlaybackSchedule.DAY_ORDER.forEach { day ->
+            findPreference<Preference>(PlaybackSchedule.dayPreferenceKey(day))
+                ?.setOnPreferenceClickListener {
+                    showDayScheduleDialog(day)
+                    true
+                }
         }
         findPreference<Preference>(PLAYBACK_SCHEDULE_VOLUME)?.setOnPreferenceChangeListener { _, _ ->
             listView.post {
@@ -178,52 +161,78 @@ class AudioSettings : AbsSettingsFragment() {
     }
 
     private fun refreshPlaybackSchedule() {
+        val context = requireContext()
         findPreference<Preference>(PLAYBACK_SCHEDULE)?.summary =
-            PlaybackSchedule.statusSummary(requireContext())
-        findPreference<Preference>(PLAYBACK_SCHEDULE_START)?.summary =
-            PlaybackSchedule.formatMinutes(PreferenceUtil.playbackScheduleStartMinutes)
-        findPreference<Preference>(PLAYBACK_SCHEDULE_STOP)?.summary =
-            PlaybackSchedule.stopSummary(requireContext())
-        findPreference<Preference>(PLAYBACK_SCHEDULE_DAYS)?.summary =
-            PlaybackSchedule.daysSummary(requireContext())
+            PlaybackSchedule.statusSummary(context)
+        PlaybackSchedule.DAY_ORDER.forEach { day ->
+            findPreference<Preference>(PlaybackSchedule.dayPreferenceKey(day))?.apply {
+                title = PlaybackSchedule.dayName(day)
+                summary = PlaybackSchedule.daySummary(context, day)
+            }
+        }
         findPreference<Preference>(PLAYBACK_SCHEDULE_HEALTH)?.summary =
-            PlaybackSchedule.healthSummary(requireContext())
+            PlaybackSchedule.healthSummary(context)
     }
 
-    private fun showScheduleTimePicker(currentMinutes: Int, onPicked: (Int) -> Unit) {
+    private fun showDayScheduleDialog(dayOfWeek: Int) {
+        val labels = arrayOf(
+            getString(R.string.playback_schedule_set_hours),
+            getString(R.string.playback_schedule_closed),
+            getString(R.string.playback_schedule_all_day),
+        )
+        val current = PlaybackSchedule.windowFor(dayOfWeek)
+        val selected = when {
+            current == null -> 1
+            current.startMinutes == current.stopMinutes -> 2
+            else -> 0
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(PlaybackSchedule.dayName(dayOfWeek))
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                dialog.dismiss()
+                when (which) {
+                    0 -> pickDayHours(dayOfWeek)
+                    1 -> saveDayWindow(dayOfWeek, null)
+                    2 -> saveDayWindow(dayOfWeek, DayWindow(0, 0))
+                }
+            }
+            .show()
+    }
+
+    private fun pickDayHours(dayOfWeek: Int) {
+        val current = PlaybackSchedule.windowFor(dayOfWeek)
+        val startSeed: Int
+        val stopSeed: Int
+        if (current != null && current.startMinutes != current.stopMinutes) {
+            startSeed = current.startMinutes
+            stopSeed = current.stopMinutes
+        } else {
+            startSeed = 10 * 60
+            stopSeed = 18 * 60
+        }
+        showScheduleTimePicker(R.string.pref_title_playback_schedule_start, startSeed) { start ->
+            showScheduleTimePicker(R.string.pref_title_playback_schedule_stop, stopSeed) { stop ->
+                saveDayWindow(dayOfWeek, DayWindow(start, stop))
+            }
+        }
+    }
+
+    private fun saveDayWindow(dayOfWeek: Int, window: DayWindow?) {
+        val wasOpen = PlaybackSchedule.shouldBePlaying()
+        PlaybackSchedule.setWindow(dayOfWeek, window)
+        enforceScheduleAfterEdit(wasOpen)
+    }
+
+    private fun showScheduleTimePicker(titleRes: Int, currentMinutes: Int, onPicked: (Int) -> Unit) {
         TimePickerDialog(
             requireContext(),
             { _, hour, minute -> onPicked(hour * 60 + minute) },
             currentMinutes / 60,
             currentMinutes % 60,
             DateFormat.is24HourFormat(requireContext())
-        ).show()
-    }
-
-    private fun showScheduleDaysDialog() {
-        val symbols = DateFormatSymbols.getInstance().shortWeekdays
-        val labels = Array(7) { symbols[it + Calendar.SUNDAY] }
-        val checked = BooleanArray(7) { PlaybackSchedule.isDayEnabled(it + Calendar.SUNDAY) }
-        AlertDialog.Builder(requireContext())
-            .setTitle(R.string.pref_title_playback_schedule_days)
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                checked[which] = isChecked
-            }
-            .setPositiveButton(R.string.save) { _, _ ->
-                if (checked.none { it }) {
-                    requireContext().showToast(R.string.playback_schedule_no_days)
-                    return@setPositiveButton
-                }
-                var mask = 0
-                checked.forEachIndexed { index, on ->
-                    if (on) mask = mask or (1 shl index)
-                }
-                val wasOpen = PlaybackSchedule.shouldBePlaying()
-                PreferenceUtil.playbackScheduleDays = mask
-                enforceScheduleAfterEdit(wasOpen)
-            }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
+        ).apply {
+            setOnShowListener { setTitle(titleRes) }
+        }.show()
     }
 
     private fun updateScanNowSummary(preference: Preference?) {
