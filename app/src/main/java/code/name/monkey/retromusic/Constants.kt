@@ -132,9 +132,15 @@ const val VOLUME_EQ_SCAN_NOW = "volume_eq_scan_now"
 const val VOLUME_EQ_LAST_SCAN_AT = "volume_eq_last_scan_at"
 const val VOLUME_EQ_LAST_SCAN_MEASURED = "volume_eq_last_scan_measured"
 const val PLAYBACK_SCHEDULE = "playback_schedule"
-const val PLAYBACK_SCHEDULE_START = "playback_schedule_start"
-const val PLAYBACK_SCHEDULE_STOP = "playback_schedule_stop"
-const val PLAYBACK_SCHEDULE_DAYS = "playback_schedule_days"
+const val PLAYBACK_SCHEDULE_HOURS = "playback_schedule_hours"
+
+/**
+ * Sunday through Saturday. `-1` is closed. `start-stop` is minutes since midnight.
+ * Equal times mean that day plays all day.
+ * Preset: Sunday and Monday closed, Tuesday 10:00–18:00, Wednesday–Friday 10:00–14:00, Saturday 10:00–16:00.
+ */
+const val PLAYBACK_SCHEDULE_HOURS_DEFAULT =
+    "-1,-1,600-1080,600-840,600-840,600-840,600-960"
 const val PLAYBACK_SCHEDULE_RESUME = "playback_schedule_resume"
 const val PLAYBACK_SCHEDULE_VOLUME = "playback_schedule_volume"
 const val PLAYBACK_SCHEDULE_REQUIRE_JACK = "playback_schedule_require_jack"

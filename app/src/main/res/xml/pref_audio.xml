@@ -15,19 +15,43 @@
 
         <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
             android:dependency="playback_schedule"
-            android:key="playback_schedule_start"
+            android:key="playback_schedule_day_1"
             android:layout="@layout/list_item_view"
-            android:title="@string/pref_title_playback_schedule_start" />
+            android:title="@string/pref_title_playback_schedule_days" />
 
         <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
             android:dependency="playback_schedule"
-            android:key="playback_schedule_stop"
+            android:key="playback_schedule_day_2"
             android:layout="@layout/list_item_view"
-            android:title="@string/pref_title_playback_schedule_stop" />
+            android:title="@string/pref_title_playback_schedule_days" />
 
         <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
             android:dependency="playback_schedule"
-            android:key="playback_schedule_days"
+            android:key="playback_schedule_day_3"
+            android:layout="@layout/list_item_view"
+            android:title="@string/pref_title_playback_schedule_days" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_day_4"
+            android:layout="@layout/list_item_view"
+            android:title="@string/pref_title_playback_schedule_days" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_day_5"
+            android:layout="@layout/list_item_view"
+            android:title="@string/pref_title_playback_schedule_days" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_day_6"
+            android:layout="@layout/list_item_view"
+            android:title="@string/pref_title_playback_schedule_days" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_day_0"
             android:layout="@layout/list_item_view"
             android:title="@string/pref_title_playback_schedule_days" />
 

@@ -416,8 +416,8 @@
     <string name="volume_eq_scan_last">Last scan: %1$s (%2$d new)</string>
     <string name="pref_header_playback_schedule">Playback schedule</string>
     <string name="pref_title_playback_schedule">Play on a schedule</string>
-    <string name="pref_summary_playback_schedule">The current queue repeats until the stop time. If nothing is queued, the whole library plays. Music plays only through the headphone jack, held at %1$d%% volume. A pause holds until the next start time.</string>
-    <string name="pref_summary_playback_schedule_any_output">The current queue repeats until the stop time. If nothing is queued, the whole library plays. Music plays through any output, held at %1$d%% volume. A pause holds until the next start time.</string>
+    <string name="pref_summary_playback_schedule">Each day has its own hours. The current queue repeats until that day\'s stop time. If nothing is queued, the whole library plays. Music plays only through the headphone jack, held at %1$d%% volume. A pause holds until the next start time.</string>
+    <string name="pref_summary_playback_schedule_any_output">Each day has its own hours. The current queue repeats until that day\'s stop time. If nothing is queued, the whole library plays. Music plays through any output, held at %1$d%% volume. A pause holds until the next start time.</string>
     <string name="pref_title_playback_schedule_require_jack">Require headphone jack</string>
     <string name="pref_summary_playback_schedule_require_jack">Scheduled music plays only while headphones are plugged in</string>
     <string name="pref_title_playback_schedule_start">Start time</string>
@@ -430,6 +430,10 @@
     <string name="pref_summary_playback_schedule_overnight">%1$s, continues past midnight</string>
     <string name="playback_schedule_every_day">Every day</string>
     <string name="playback_schedule_no_days">Select at least one day</string>
+    <string name="playback_schedule_closed">Closed</string>
+    <string name="playback_schedule_all_day">All day</string>
+    <string name="playback_schedule_set_hours">Set hours</string>
+    <string name="playback_schedule_hours_range">%1$s – %2$s</string>
     <string name="playback_schedule_starting">Starting scheduled playback</string>
     <string name="playback_schedule_status_until">Playing until %1$s</string>
     <string name="playback_schedule_status_next">Next start %1$s</string>
