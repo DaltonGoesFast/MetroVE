@@ -2,6 +2,55 @@
 <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreferenceCategory
+        android:layout="@layout/preference_category_title"
+        android:title="@string/pref_header_playback_schedule">
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+            android:defaultValue="false"
+            android:key="playback_schedule"
+            android:layout="@layout/list_item_view_switch"
+            android:summary="@string/pref_summary_playback_schedule"
+            android:title="@string/pref_title_playback_schedule" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_start"
+            android:layout="@layout/list_item_view"
+            android:title="@string/pref_title_playback_schedule_start" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_stop"
+            android:layout="@layout/list_item_view"
+            android:title="@string/pref_title_playback_schedule_stop" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_days"
+            android:layout="@layout/list_item_view"
+            android:title="@string/pref_title_playback_schedule_days" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESeekBarPreference
+            android:defaultValue="80"
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_volume"
+            android:layout="@layout/list_item_view_seekbar"
+            android:max="100"
+            android:summary="@string/pref_summary_playback_schedule_volume"
+            android:title="@string/pref_title_playback_schedule_volume"
+            app:ateKey_pref_unit="%"
+            app:showSeekBarValue="true" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:dependency="playback_schedule"
+            android:key="playback_schedule_health"
+            android:layout="@layout/list_item_view"
+            android:selectable="false"
+            android:title="@string/pref_title_playback_schedule_health" />
+
+    </code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreferenceCategory>
+
     <code.name.monkey.retromusic.preferences.DurationPreference
         android:defaultValue="0"
         android:key="audio_fade_duration"
@@ -32,6 +81,28 @@
         android:layout="@layout/list_item_view_switch"
         android:summary="@string/pref_summary_gapless_playback"
         android:title="@string/pref_title_gapless_playback" />
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+        android:defaultValue="false"
+        android:key="volume_equalization"
+        android:layout="@layout/list_item_view_switch"
+        android:summary="@string/pref_summary_volume_equalization"
+        android:title="@string/pref_title_volume_equalization" />
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+        android:defaultValue="true"
+        android:dependency="volume_equalization"
+        android:key="volume_eq_overnight_scan"
+        android:layout="@layout/list_item_view_switch"
+        android:summary="@string/pref_summary_volume_eq_overnight_scan"
+        android:title="@string/pref_title_volume_eq_overnight_scan" />
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+        android:dependency="volume_equalization"
+        android:key="volume_eq_scan_now"
+        android:layout="@layout/list_item_view"
+        android:summary="@string/pref_summary_volume_eq_scan_now"
+        android:title="@string/pref_title_volume_eq_scan_now" />
 
     <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
         android:key="equalizer"

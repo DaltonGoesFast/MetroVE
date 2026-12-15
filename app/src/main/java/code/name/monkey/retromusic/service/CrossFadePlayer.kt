@@ -109,13 +109,25 @@ class CrossFadePlayer(context: Context) : LocalPlayback(context) {
 
     override fun setVolume(vol: Float): Boolean {
         cancelFade()
+        requestedVolume = vol
+        val player = getCurrentPlayer()
         return try {
-            getCurrentPlayer()?.setVolume(vol, vol)
+            val scaled = if (player == null) {
+                vol
+            } else {
+                VolumeEqualizer.scaleVolume(player.audioSessionId, vol)
+            }
+            player?.setVolume(scaled, scaled)
             true
         } catch (e: IllegalStateException) {
             e.printStackTrace()
             false
         }
+    }
+
+    override fun reapplyVolume() {
+        if (isCrossFading) return
+        setVolume(requestedVolume)
     }
 
     override val isInitialized: Boolean
@@ -311,7 +323,14 @@ class CrossFadePlayer(context: Context) : LocalPlayback(context) {
                 if (nextSong != null && nextSong != Song.emptySong) {
                     nextDataSource = null
                     setDataSourceImpl(player, nextSong.uri.toString()) { success ->
-                        if (success) switchPlayer()
+                        if (success) {
+                            VolumeEqualizer.bind(
+                                player.audioSessionId,
+                                nextSong,
+                                keepOtherSessions = true
+                            )
+                            switchPlayer()
+                        }
                     }
 
                 }

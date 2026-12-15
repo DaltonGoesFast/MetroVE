@@ -23,6 +23,8 @@ import code.name.monkey.retromusic.activities.ErrorActivity
 import code.name.monkey.retromusic.activities.MainActivity
 import code.name.monkey.retromusic.appshortcuts.DynamicShortcutManager
 import code.name.monkey.retromusic.helper.WallpaperAccentManager
+import code.name.monkey.retromusic.service.PlaybackScheduleScheduler
+import code.name.monkey.retromusic.service.VolumeEqScanScheduler
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
@@ -57,6 +59,10 @@ class App : Application() {
         // Set Default values for now playing preferences
         // This will reduce startup time for now playing settings fragment as Preference listener of AbsSlidingMusicPanelActivity won't be called
         PreferenceManager.setDefaultValues(this, R.xml.pref_now_playing_screen, false)
+        PreferenceManager.setDefaultValues(this, R.xml.pref_audio, false)
+
+        VolumeEqScanScheduler.update(this)
+        PlaybackScheduleScheduler.update(this)
     }
 
     override fun onTerminate() {

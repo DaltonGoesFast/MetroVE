@@ -35,6 +35,18 @@ class PlaybackManager(val context: Context) {
 
     init {
         playback = createLocalPlayback()
+        VolumeEqualizer.attach(context)
+        VolumeEqualizer.onPlayerVolumeChanged = callback@{ sessionId ->
+            val player = playback ?: return@callback
+            val currentSession = try {
+                player.audioSessionId
+            } catch (e: Exception) {
+                return@callback
+            }
+            if (sessionId == 0 || currentSession == sessionId) {
+                player.reapplyVolume()
+            }
+        }
     }
 
     fun setCallbacks(callbacks: Playback.PlaybackCallbacks) {
@@ -85,7 +97,22 @@ class PlaybackManager(val context: Context) {
         force: Boolean,
         completion: (success: Boolean) -> Unit,
     ) {
-        playback?.setDataSource(song, force, completion)
+        playback?.setDataSource(song, force) { success ->
+            if (success) {
+                bindVolumeEqualizer(song)
+            }
+            completion(success)
+        }
+    }
+
+    fun bindVolumeEqualizer(song: Song) {
+        val sessionId = try {
+            audioSessionId
+        } catch (e: Exception) {
+            0
+        }
+        if (sessionId == 0 || song.id < 0) return
+        VolumeEqualizer.bind(sessionId, song, keepOtherSessions = playback is CrossFadePlayer)
     }
 
     fun setNextDataSource(trackUri: String?) {
@@ -105,6 +132,7 @@ class PlaybackManager(val context: Context) {
                 Playback is not an instance of MultiPlayer */
         if (playback !is MultiPlayer && crossFadeDuration == 0) {
             if (playback != null) {
+                VolumeEqualizer.releaseSessionEffects()
                 playback?.release()
             }
             playback = null
@@ -112,6 +140,7 @@ class PlaybackManager(val context: Context) {
             return true
         } else if (playback !is CrossFadePlayer && crossFadeDuration > 0) {
             if (playback != null) {
+                VolumeEqualizer.releaseSessionEffects()
                 playback?.release()
             }
             playback = null
@@ -122,6 +151,7 @@ class PlaybackManager(val context: Context) {
     }
 
     fun release() {
+        VolumeEqualizer.shutdown()
         playback?.release()
         playback = null
         closeAudioEffectSession()
@@ -157,6 +187,7 @@ class PlaybackManager(val context: Context) {
         val oldPlayback = this.playback
         val wasPlaying: Boolean = oldPlayback?.isPlaying == true
         val progress: Int = oldPlayback?.position() ?: 0
+        VolumeEqualizer.releaseSessionEffects()
         this.playback = playback
         oldPlayback?.stop()
         onChange(wasPlaying, progress)

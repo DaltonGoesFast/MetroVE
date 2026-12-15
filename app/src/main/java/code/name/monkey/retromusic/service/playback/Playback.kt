@@ -49,6 +49,8 @@ interface Playback {
 
     fun setVolume(vol: Float): Boolean
 
+    fun reapplyVolume()
+
     fun setAudioSessionId(sessionId: Int): Boolean
 
     fun setCrossFadeDuration(duration: Int)

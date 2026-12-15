@@ -642,6 +642,70 @@ object PreferenceUtil {
             .getInt(AUDIO_FADE_DURATION, 0)
         set(value) = sharedPreferences.edit { putInt(AUDIO_FADE_DURATION, value) }
 
+    val volumeEqualization
+        get() = sharedPreferences.getBoolean(VOLUME_EQUALIZATION, false)
+
+    var volumeEqOvernightScan
+        get() = sharedPreferences.getBoolean(VOLUME_EQ_OVERNIGHT_SCAN, true)
+        set(value) = sharedPreferences.edit { putBoolean(VOLUME_EQ_OVERNIGHT_SCAN, value) }
+
+    var volumeEqLastScanAt
+        get() = sharedPreferences.getLong(VOLUME_EQ_LAST_SCAN_AT, 0L)
+        set(value) = sharedPreferences.edit { putLong(VOLUME_EQ_LAST_SCAN_AT, value) }
+
+    var volumeEqLastScanMeasured
+        get() = sharedPreferences.getInt(VOLUME_EQ_LAST_SCAN_MEASURED, 0)
+        set(value) = sharedPreferences.edit { putInt(VOLUME_EQ_LAST_SCAN_MEASURED, value) }
+
+    val playbackSchedule
+        get() = sharedPreferences.getBoolean(PLAYBACK_SCHEDULE, false)
+
+    var playbackScheduleStartMinutes
+        get() = sharedPreferences.getInt(PLAYBACK_SCHEDULE_START, 9 * 60).coerceIn(0, 24 * 60 - 1)
+        set(value) = sharedPreferences.edit {
+            putInt(PLAYBACK_SCHEDULE_START, value.coerceIn(0, 24 * 60 - 1))
+        }
+
+    var playbackScheduleStopMinutes
+        get() = sharedPreferences.getInt(PLAYBACK_SCHEDULE_STOP, 21 * 60).coerceIn(0, 24 * 60 - 1)
+        set(value) = sharedPreferences.edit {
+            putInt(PLAYBACK_SCHEDULE_STOP, value.coerceIn(0, 24 * 60 - 1))
+        }
+
+    var playbackScheduleDays
+        get() = sharedPreferences.getInt(PLAYBACK_SCHEDULE_DAYS, 127).coerceIn(0, 127)
+        set(value) = sharedPreferences.edit { putInt(PLAYBACK_SCHEDULE_DAYS, value.coerceIn(0, 127)) }
+
+    /**
+     * True while scheduled playback should come back if the process is killed.
+     * Cleared when someone pauses, so a manual pause holds until the next start time.
+     */
+    var playbackScheduleResume
+        get() = sharedPreferences.getBoolean(PLAYBACK_SCHEDULE_RESUME, false)
+        set(value) = sharedPreferences.edit { putBoolean(PLAYBACK_SCHEDULE_RESUME, value) }
+
+    var playbackScheduleVolumePercent
+        get() = sharedPreferences.getInt(PLAYBACK_SCHEDULE_VOLUME, 80).coerceIn(0, 100)
+        set(value) = sharedPreferences.edit {
+            putInt(PLAYBACK_SCHEDULE_VOLUME, value.coerceIn(0, 100))
+        }
+
+    var playbackScheduleLastStart
+        get() = sharedPreferences.getLong(PLAYBACK_SCHEDULE_LAST_START, 0L)
+        set(value) = sharedPreferences.edit { putLong(PLAYBACK_SCHEDULE_LAST_START, value) }
+
+    var playbackScheduleLastStop
+        get() = sharedPreferences.getLong(PLAYBACK_SCHEDULE_LAST_STOP, 0L)
+        set(value) = sharedPreferences.edit { putLong(PLAYBACK_SCHEDULE_LAST_STOP, value) }
+
+    var playbackScheduleLastProblem
+        get() = sharedPreferences.getString(PLAYBACK_SCHEDULE_LAST_PROBLEM, "") ?: ""
+        set(value) = sharedPreferences.edit { putString(PLAYBACK_SCHEDULE_LAST_PROBLEM, value) }
+
+    var playbackScheduleLastProblemAt
+        get() = sharedPreferences.getLong(PLAYBACK_SCHEDULE_LAST_PROBLEM_AT, 0L)
+        set(value) = sharedPreferences.edit { putLong(PLAYBACK_SCHEDULE_LAST_PROBLEM_AT, value) }
+
     var showLyrics: Boolean
         get() = sharedPreferences.getBoolean(SHOW_LYRICS, false)
         set(value) = sharedPreferences.edit { putBoolean(SHOW_LYRICS, value) }

@@ -28,11 +28,11 @@ class AudioFader {
             return ValueAnimator.ofFloat(0f, 1f).apply {
                 this.duration = duration.toLong()
                 addUpdateListener { animation: ValueAnimator ->
-                    fadeInMp.setVolume(
-                        animation.animatedValue as Float, animation.animatedValue as Float
-                    )
-                    fadeOutMp.setVolume(1 - animation.animatedValue as Float,
-                        1 - animation.animatedValue as Float)
+                    val fade = animation.animatedValue as Float
+                    val fadeIn = VolumeEqualizer.scaleVolume(fadeInMp.audioSessionId, fade)
+                    val fadeOut = VolumeEqualizer.scaleVolume(fadeOutMp.audioSessionId, 1f - fade)
+                    fadeInMp.setVolume(fadeIn, fadeIn)
+                    fadeOutMp.setVolume(fadeOut, fadeOut)
                 }
                 doOnEnd {
                     endAction(it)

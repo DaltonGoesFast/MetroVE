@@ -9,6 +9,8 @@
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
@@ -211,6 +213,27 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".service.PlaybackScheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="code.name.monkey.retromusic.PLAYBACK_SCHEDULE_PLAY" />
+                <action android:name="code.name.monkey.retromusic.PLAYBACK_SCHEDULE_PAUSE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".service.VolumeEqScanReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="code.name.monkey.retromusic.VOLUME_EQ_OVERNIGHT" />
+                <action android:name="code.name.monkey.retromusic.VOLUME_EQ_SCAN_NOW" />
             </intent-filter>
         </receiver>
 
@@ -309,6 +332,10 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".service.VolumeEqScanService"
+            android:exported="false" />
 
         <meta-data
             android:name="android.max_aspect"

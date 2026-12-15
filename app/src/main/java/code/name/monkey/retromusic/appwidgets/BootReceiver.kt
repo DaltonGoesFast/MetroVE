@@ -21,9 +21,22 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import code.name.monkey.retromusic.service.MusicService
+import code.name.monkey.retromusic.service.PlaybackScheduleScheduler
+import code.name.monkey.retromusic.service.VolumeEqScanScheduler
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        VolumeEqScanScheduler.update(context)
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            QUICKBOOT_POWERON,
+            -> PlaybackScheduleScheduler.enforce(context, applyNow = true)
+
+            else -> PlaybackScheduleScheduler.enforce(context, applyNow = false)
+        }
+
         val widgetManager = AppWidgetManager.getInstance(context)
 
         // Start music service if there are any existing widgets
@@ -50,5 +63,9 @@ class BootReceiver : BroadcastReceiver() {
                 context.startService(serviceIntent)
             }
         }
+    }
+
+    companion object {
+        private const val QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
     }
 }

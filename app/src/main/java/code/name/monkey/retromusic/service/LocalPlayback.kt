@@ -36,6 +36,7 @@ abstract class LocalPlayback(val context: Context) : Playback, MediaPlayer.OnErr
             if (intent.action != null
                 && intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY
             ) {
+                if (PlaybackSchedule.shouldBePlaying()) return
                 val serviceIntent = Intent(context, MusicService::class.java)
                 serviceIntent.action = MusicService.ACTION_PAUSE
                 context.startService(serviceIntent)
@@ -46,6 +47,9 @@ abstract class LocalPlayback(val context: Context) : Playback, MediaPlayer.OnErr
     private var isPausedByTransientLossOfFocus = false
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (PlaybackSchedule.shouldBePlaying() && focusChange != AudioManager.AUDIOFOCUS_GAIN) {
+            return@OnAudioFocusChangeListener
+        }
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (!isPlaying && isPausedByTransientLossOfFocus) {
@@ -175,6 +179,8 @@ abstract class LocalPlayback(val context: Context) : Playback, MediaPlayer.OnErr
     private fun abandonFocus() {
         AudioManagerCompat.abandonAudioFocusRequest(audioManager!!, audioFocusRequest)
     }
+
+    protected var requestedVolume = Volume.NORMAL
 
     object Volume {
         /**

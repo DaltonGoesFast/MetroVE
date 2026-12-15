@@ -25,18 +25,21 @@ import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.*
 import android.os.Build.VERSION
 import android.os.Build.VERSION_CODES
 import android.os.PowerManager.WakeLock
 import android.provider.MediaStore
+import kotlin.math.roundToInt
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -65,6 +68,7 @@ import code.name.monkey.retromusic.model.smartplaylist.AbsSmartPlaylist
 import code.name.monkey.retromusic.providers.HistoryStore
 import code.name.monkey.retromusic.providers.MusicPlaybackQueueStore
 import code.name.monkey.retromusic.providers.SongPlayCountStore
+import code.name.monkey.retromusic.repository.RealSongRepository
 import code.name.monkey.retromusic.service.notification.PlayingNotification
 import code.name.monkey.retromusic.service.notification.PlayingNotificationClassic
 import code.name.monkey.retromusic.service.notification.PlayingNotificationImpl24
@@ -82,7 +86,12 @@ import code.name.monkey.retromusic.util.PreferenceUtil.isHeadsetPlugged
 import code.name.monkey.retromusic.util.PreferenceUtil.isLockScreen
 import code.name.monkey.retromusic.util.PreferenceUtil.isPauseOnZeroVolume
 import code.name.monkey.retromusic.util.PreferenceUtil.playbackPitch
+import code.name.monkey.retromusic.util.PreferenceUtil.playbackSchedule
+import code.name.monkey.retromusic.util.PreferenceUtil.playbackScheduleResume
+import code.name.monkey.retromusic.util.PreferenceUtil.playbackScheduleVolumePercent
+import code.name.monkey.retromusic.util.PreferenceUtil.volumeEqualization
 import code.name.monkey.retromusic.util.PreferenceUtil.playbackSpeed
+import code.name.monkey.retromusic.util.logE
 import code.name.monkey.retromusic.util.PreferenceUtil.registerOnSharedPreferenceChangedListener
 import code.name.monkey.retromusic.util.PreferenceUtil.unregisterOnSharedPreferenceChangedListener
 import code.name.monkey.retromusic.volume.AudioVolumeObserver
@@ -216,6 +225,43 @@ class MusicService : MediaBrowserServiceCompat(),
     }
 
     private var queuesRestored = false
+    private var scheduleSkips = 0
+    private var schedulePauseReceiverRegistered = false
+    private var pausedByUnplug = false
+    private var enforcingScheduleVolume = false
+    private var stallSampleProgress = -1
+    private var stallUnchangedCount = 0
+    private val stallHandler = Handler(Looper.getMainLooper())
+    private val stallCheckRunnable = object : Runnable {
+        override fun run() {
+            if (!PlaybackSchedule.shouldBePlaying() || !isPlaying) {
+                return
+            }
+            val progress = songProgressMillis
+            if (progress == stallSampleProgress) {
+                stallUnchangedCount++
+                if (stallUnchangedCount >= STALL_TICKS_BEFORE_SKIP) {
+                    handleStalledTrack()
+                    return
+                }
+            } else {
+                stallSampleProgress = progress
+                stallUnchangedCount = 0
+            }
+            stallHandler.postDelayed(this, STALL_SAMPLE_MS)
+        }
+    }
+
+    private val schedulePauseReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            if (intent?.action == ACTION_SCHEDULE_PAUSE && !PlaybackSchedule.shouldBePlaying()) {
+                pausedByUnplug = false
+                stopStallWatchdog()
+                PlaybackSchedule.recordStop()
+                pause(clearScheduleResume = true)
+            }
+        }
+    }
 
     var repeatMode = 0
         private set(value) {
@@ -252,13 +298,31 @@ class MusicService : MediaBrowserServiceCompat(),
     private var receivedHeadsetConnected = false
     private val headsetReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val action = intent.action
-            if (action != null) {
-                if (Intent.ACTION_HEADSET_PLUG == action) {
-                    when (intent.getIntExtra("state", -1)) {
-                        0 -> pause()
+            if (Intent.ACTION_HEADSET_PLUG != intent.action) return
+            when (intent.getIntExtra("state", -1)) {
+                0 -> {
+                    if (PlaybackSchedule.shouldBePlaying()) {
+                        pausedByUnplug = true
+                        pause(clearScheduleResume = false)
+                        PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+                    } else {
+                        pause()
+                    }
+                }
+                1 -> {
+                    if (PlaybackSchedule.shouldBePlaying() && pausedByUnplug) {
+                        pausedByUnplug = false
+                        applyScheduleVolume()
+                        PlaybackSchedule.recordStart()
+                        if (currentSong != emptySong) {
+                            play()
+                        } else {
+                            receivedHeadsetConnected = true
+                            serviceScope.launch { beginScheduledPlayback() }
+                        }
+                    } else if (!PlaybackSchedule.shouldBePlaying() && isHeadsetPlugged) {
                         // Check whether the current song is empty which means the playing queue hasn't restored yet
-                        1 -> if (currentSong != emptySong) {
+                        if (currentSong != emptySong) {
                             play()
                         } else {
                             receivedHeadsetConnected = true
@@ -314,6 +378,13 @@ class MusicService : MediaBrowserServiceCompat(),
         sendBroadcast(Intent("$RETRO_MUSIC_PACKAGE_NAME.RETRO_MUSIC_SERVICE_CREATED"))
         registerHeadsetEvents()
         registerBluetoothConnected()
+        ContextCompat.registerReceiver(
+            this,
+            schedulePauseReceiver,
+            IntentFilter(ACTION_SCHEDULE_PAUSE),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        schedulePauseReceiverRegistered = true
         mPackageValidator = PackageValidator(this, R.xml.allowed_media_browser_callers)
         mMusicProvider.setMusicService(this)
         storage = PersistentStorage.getInstance(this)
@@ -323,6 +394,10 @@ class MusicService : MediaBrowserServiceCompat(),
         unregisterReceiver(widgetIntentReceiver)
         unregisterReceiver(updateFavoriteReceiver)
         unregisterReceiver(lockScreenReceiver)
+        if (schedulePauseReceiverRegistered) {
+            unregisterReceiver(schedulePauseReceiver)
+            schedulePauseReceiverRegistered = false
+        }
         if (headsetReceiverRegistered) {
             unregisterReceiver(headsetReceiver)
             headsetReceiverRegistered = false
@@ -331,6 +406,7 @@ class MusicService : MediaBrowserServiceCompat(),
             unregisterReceiver(bluetoothReceiver)
             bluetoothConnectedRegistered = false
         }
+        stopStallWatchdog()
         mediaSession?.isActive = false
         quit()
         releaseResources()
@@ -347,6 +423,11 @@ class MusicService : MediaBrowserServiceCompat(),
 
     private var pausedByZeroVolume = false
     override fun onAudioVolumeChanged(currentVolume: Int, maxVolume: Int) {
+        if (enforcingScheduleVolume) return
+        if (PlaybackSchedule.shouldBePlaying()) {
+            applyScheduleVolume()
+            return
+        }
         if (isPauseOnZeroVolume) {
             if (isPlaying && currentVolume < 1) {
                 pause()
@@ -639,6 +720,20 @@ class MusicService : MediaBrowserServiceCompat(),
                 playbackManager.setPlaybackSpeedPitch(playbackSpeed, playbackPitch)
             }
 
+            VOLUME_EQUALIZATION, VOLUME_EQ_OVERNIGHT_SCAN -> {
+                VolumeEqScanScheduler.update(this)
+                if (key == VOLUME_EQUALIZATION) {
+                    if (volumeEqualization) {
+                        playbackManager.bindVolumeEqualizer(currentSong)
+                        if (playingQueue.isNotEmpty()) {
+                            VolumeEqualizer.prefetch(getSongAt(getNextPosition(false)))
+                        }
+                    } else {
+                        VolumeEqualizer.disable()
+                    }
+                }
+            }
+
             CROSS_FADE_DURATION -> {
                 val progress = songProgressMillis
                 val wasPlaying = isPlaying
@@ -666,37 +761,75 @@ class MusicService : MediaBrowserServiceCompat(),
                 }
             }
 
-            TOGGLE_HEADSET -> registerHeadsetEvents()
+            TOGGLE_HEADSET, PLAYBACK_SCHEDULE -> registerHeadsetEvents()
+            PLAYBACK_SCHEDULE_VOLUME -> {
+                if (PlaybackSchedule.shouldBePlaying()) {
+                    applyScheduleVolume()
+                }
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent != null && intent.action != null) {
+        val action = intent?.action
+        if (action == ACTION_SCHEDULE_PLAY && PlaybackSchedule.shouldBePlaying()) {
+            playbackScheduleResume = true
+            promoteForegroundForSchedule()
+        } else if (action == null &&
+            PlaybackSchedule.shouldBePlaying() &&
+            playbackScheduleResume
+        ) {
+            promoteForegroundForSchedule()
+        }
+        if (action != null) {
             serviceScope.launch {
-                restoreQueuesAndPositionIfNecessary()
-                when (intent.action) {
-                    ACTION_TOGGLE_PAUSE -> if (isPlaying) {
-                        pause()
-                    } else {
-                        play()
-                    }
+                when (action) {
+                    ACTION_SCHEDULE_PLAY -> beginScheduledPlayback()
+                    ACTION_SCHEDULE_PAUSE -> if (!PlaybackSchedule.shouldBePlaying()) pause()
+                    else -> {
+                        restoreQueuesAndPositionIfNecessary()
+                        when (action) {
+                            ACTION_TOGGLE_PAUSE -> if (isPlaying) {
+                                pause()
+                            } else {
+                                play()
+                            }
 
-                    ACTION_PAUSE -> pause()
-                    ACTION_PLAY -> play()
-                    ACTION_PLAY_PLAYLIST -> playFromPlaylist(intent)
-                    ACTION_REWIND -> back(true)
-                    ACTION_SKIP -> playNextSong(true)
-                    ACTION_STOP, ACTION_QUIT -> {
-                        pendingQuit = false
-                        quit()
-                    }
+                            ACTION_PAUSE -> pause()
+                            ACTION_PLAY -> play()
+                            ACTION_PLAY_PLAYLIST -> playFromPlaylist(intent)
+                            ACTION_REWIND -> back(true)
+                            ACTION_SKIP -> playNextSong(true)
+                            ACTION_STOP, ACTION_QUIT -> {
+                                pendingQuit = false
+                                quit()
+                            }
 
-                    ACTION_PENDING_QUIT -> pendingQuit = true
-                    TOGGLE_FAVORITE -> toggleFavorite()
+                            ACTION_PENDING_QUIT -> pendingQuit = true
+                            TOGGLE_FAVORITE -> toggleFavorite()
+                        }
+                    }
                 }
             }
+        } else if (PlaybackSchedule.shouldBePlaying() && playbackScheduleResume) {
+            serviceScope.launch {
+                beginScheduledPlayback()
+            }
         }
-        return START_NOT_STICKY
+        if (PlaybackSchedule.shouldBePlaying()) {
+            when (action) {
+                ACTION_PLAY, ACTION_SCHEDULE_PLAY -> playbackScheduleResume = true
+                ACTION_TOGGLE_PAUSE -> playbackScheduleResume = !isPlaying
+                ACTION_PAUSE, ACTION_STOP, ACTION_QUIT -> playbackScheduleResume = false
+            }
+        } else if (action == ACTION_PAUSE || action == ACTION_STOP || action == ACTION_QUIT) {
+            playbackScheduleResume = false
+        }
+        return if (playbackScheduleResume && PlaybackSchedule.shouldBePlaying()) {
+            START_STICKY
+        } else {
+            START_NOT_STICKY
+        }
     }
 
     override fun onTrackEnded() {
@@ -733,6 +866,7 @@ class MusicService : MediaBrowserServiceCompat(),
             }
         } else {
             position = nextPosition
+            playbackManager.bindVolumeEqualizer(currentSong)
             prepareNextImpl()
             notifyChange(META_CHANGED)
         }
@@ -787,7 +921,12 @@ class MusicService : MediaBrowserServiceCompat(),
         }
     }
 
-    fun pause(force: Boolean = false) {
+    fun pause(force: Boolean = false, clearScheduleResume: Boolean = true) {
+        if (PlaybackSchedule.isEnabled && clearScheduleResume) {
+            playbackScheduleResume = false
+            pausedByUnplug = false
+        }
+        stopStallWatchdog()
         playbackManager.pause(force) {
             notifyChange(PLAY_STATE_CHANGED)
         }
@@ -795,10 +934,23 @@ class MusicService : MediaBrowserServiceCompat(),
 
     @Synchronized
     fun play() {
+        if (PlaybackSchedule.shouldBePlaying() && !isWiredHeadsetConnected()) {
+            pausedByUnplug = true
+            playbackScheduleResume = true
+            PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+            return
+        }
         playbackManager.play { playSongAt(getPosition()) }
         if (notHandledMetaChangedForCurrentTrack) {
             handleChangeInternal(META_CHANGED)
             notHandledMetaChangedForCurrentTrack = false
+        }
+        if (PlaybackSchedule.shouldBePlaying()) {
+            playbackScheduleResume = true
+            pausedByUnplug = false
+            applyScheduleVolume()
+            resetStallWatchdog()
+            startStallWatchdog()
         }
         notifyChange(PLAY_STATE_CHANGED)
     }
@@ -818,10 +970,31 @@ class MusicService : MediaBrowserServiceCompat(),
         serviceScope.launch(if (playbackManager.isLocalPlayback) Default else Main) {
             openTrackAndPrepareNextAt(position) { success ->
                 if (success) {
+                    scheduleSkips = 0
+                    resetStallWatchdog()
                     play()
                 } else {
-                    runOnUiThread {
-                        showToast(R.string.unplayable_file)
+                    val canSkip = PlaybackSchedule.shouldBePlaying() &&
+                        playingQueue.size > 1 &&
+                        scheduleSkips < playingQueue.size
+                    if (canSkip) {
+                        PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_UNPLAYABLE)
+                        if (scheduleSkips == 0) {
+                            runOnUiThread {
+                                showToast(R.string.unplayable_file)
+                            }
+                        }
+                        scheduleSkips++
+                        val next = if (position + 1 >= playingQueue.size) 0 else position + 1
+                        playSongAt(next)
+                    } else {
+                        if (PlaybackSchedule.shouldBePlaying() && playingQueue.isNotEmpty()) {
+                            PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_GAVE_UP)
+                        }
+                        scheduleSkips = 0
+                        runOnUiThread {
+                            showToast(R.string.unplayable_file)
+                        }
                     }
                 }
             }
@@ -832,7 +1005,9 @@ class MusicService : MediaBrowserServiceCompat(),
     fun prepareNextImpl() {
         try {
             val nextPosition = getNextPosition(false)
-            playbackManager.setNextDataSource(getSongAt(nextPosition).uri.toString())
+            val nextSong = getSongAt(nextPosition)
+            playbackManager.setNextDataSource(nextSong.uri.toString())
+            VolumeEqualizer.prefetch(nextSong)
             this.nextPosition = nextPosition
         } catch (ignored: Exception) {
         }
@@ -977,6 +1152,7 @@ class MusicService : MediaBrowserServiceCompat(),
         return try {
             val newPosition = playbackManager.seek(millis, force)
             throttledSeekHandler?.notifySeek()
+            resetStallWatchdog()
             newPosition
         } catch (e: Exception) {
             -1
@@ -1127,6 +1303,10 @@ class MusicService : MediaBrowserServiceCompat(),
                 updateMediaSessionMetaData(::updateMediaSessionPlaybackState)
                 savePosition()
                 savePositionInTrack()
+                if (PlaybackSchedule.shouldBePlaying() && isPlaying) {
+                    resetStallWatchdog()
+                    startStallWatchdog()
+                }
                 serviceScope.launch(IO) {
                     val currentSong = currentSong
                     HistoryStore.getInstance(this@MusicService).addSongId(currentSong.id)
@@ -1150,6 +1330,128 @@ class MusicService : MediaBrowserServiceCompat(),
                     stopForegroundAndNotification()
                 }
             }
+        }
+    }
+
+    private suspend fun beginScheduledPlayback() {
+        if (!PlaybackSchedule.shouldBePlaying()) return
+        try {
+            restoreQueuesAndPositionIfNecessary()
+            if (playingQueue.isEmpty()) {
+                val songs = withContext(IO) { RealSongRepository(this@MusicService).songs() }
+                if (songs.isEmpty()) {
+                    playbackScheduleResume = false
+                    stopForegroundAndNotification()
+                    return
+                }
+                openQueue(songs, 0, false)
+            }
+            if (repeatMode != REPEAT_MODE_ALL) {
+                repeatMode = REPEAT_MODE_ALL
+            }
+            playbackScheduleResume = true
+            if (!isWiredHeadsetConnected()) {
+                pausedByUnplug = true
+                PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+                return
+            }
+            pausedByUnplug = false
+            applyScheduleVolume()
+            PlaybackSchedule.recordStart()
+            play()
+        } catch (e: Exception) {
+            logE(e)
+        }
+    }
+
+    private fun isWiredHeadsetConnected(): Boolean {
+        val audioManager = getSystemService<AudioManager>() ?: return false
+        if (VERSION.SDK_INT >= VERSION_CODES.M) {
+            return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+                device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    device.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+        }
+        @Suppress("DEPRECATION")
+        return audioManager.isWiredHeadsetOn
+    }
+
+    private fun applyScheduleVolume() {
+        if (!PlaybackSchedule.shouldBePlaying()) return
+        val audioManager = getSystemService<AudioManager>() ?: return
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return
+        val target = (max * playbackScheduleVolumePercent / 100f)
+            .roundToInt()
+            .coerceIn(1, max)
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (current == target) return
+        enforcingScheduleVolume = true
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        } finally {
+            enforcingScheduleVolume = false
+        }
+    }
+
+    private fun resetStallWatchdog() {
+        stallSampleProgress = songProgressMillis
+        stallUnchangedCount = 0
+    }
+
+    private fun startStallWatchdog() {
+        stallHandler.removeCallbacks(stallCheckRunnable)
+        if (!PlaybackSchedule.shouldBePlaying() || !isPlaying) return
+        resetStallWatchdog()
+        stallHandler.postDelayed(stallCheckRunnable, STALL_SAMPLE_MS)
+    }
+
+    private fun stopStallWatchdog() {
+        stallHandler.removeCallbacks(stallCheckRunnable)
+        stallUnchangedCount = 0
+        stallSampleProgress = -1
+    }
+
+    private fun handleStalledTrack() {
+        stopStallWatchdog()
+        if (!PlaybackSchedule.shouldBePlaying() || playingQueue.isEmpty()) return
+        PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_STALLED)
+        val canSkip = playingQueue.size > 1 && scheduleSkips < playingQueue.size
+        if (canSkip) {
+            scheduleSkips++
+            playNextSong(true)
+        } else {
+            PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_GAVE_UP)
+            scheduleSkips = 0
+            pause(clearScheduleResume = true)
+        }
+    }
+
+    private fun promoteForegroundForSchedule() {
+        if (isForeground) return
+        try {
+            val notification = NotificationCompat.Builder(
+                this,
+                PlayingNotification.NOTIFICATION_CHANNEL_ID
+            )
+                .setContentTitle(getString(R.string.playback_schedule_starting))
+                .setSmallIcon(R.drawable.ic_notification)
+                .setOngoing(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            if (VersionUtils.hasQ()) {
+                startForeground(
+                    PlayingNotification.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(PlayingNotification.NOTIFICATION_ID, notification)
+            }
+            isForeground = true
+        } catch (e: Exception) {
+            logE(e)
         }
     }
 
@@ -1269,9 +1571,13 @@ class MusicService : MediaBrowserServiceCompat(),
     }
 
     private fun registerHeadsetEvents() {
-        if (!headsetReceiverRegistered && isHeadsetPlugged) {
+        val needReceiver = isHeadsetPlugged || playbackSchedule
+        if (needReceiver && !headsetReceiverRegistered) {
             registerReceiver(headsetReceiver, headsetReceiverIntentFilter)
             headsetReceiverRegistered = true
+        } else if (!needReceiver && headsetReceiverRegistered) {
+            unregisterReceiver(headsetReceiver)
+            headsetReceiverRegistered = false
         }
     }
 
@@ -1381,6 +1687,8 @@ class MusicService : MediaBrowserServiceCompat(),
         const val ACTION_PLAY = "$RETRO_MUSIC_PACKAGE_NAME.play"
         const val ACTION_PLAY_PLAYLIST = "$RETRO_MUSIC_PACKAGE_NAME.play.playlist"
         const val ACTION_PAUSE = "$RETRO_MUSIC_PACKAGE_NAME.pause"
+        const val ACTION_SCHEDULE_PLAY = "$RETRO_MUSIC_PACKAGE_NAME.schedule.play"
+        const val ACTION_SCHEDULE_PAUSE = "$RETRO_MUSIC_PACKAGE_NAME.schedule.pause"
         const val ACTION_STOP = "$RETRO_MUSIC_PACKAGE_NAME.stop"
         const val ACTION_SKIP = "$RETRO_MUSIC_PACKAGE_NAME.skip"
         const val ACTION_REWIND = "$RETRO_MUSIC_PACKAGE_NAME.rewind"
@@ -1420,5 +1728,7 @@ class MusicService : MediaBrowserServiceCompat(),
                 or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
                 or PlaybackStateCompat.ACTION_STOP
                 or PlaybackStateCompat.ACTION_SEEK_TO)
+        private const val STALL_SAMPLE_MS = 20_000L
+        private const val STALL_TICKS_BEFORE_SKIP = 3
     }
 }

@@ -210,12 +210,18 @@ class MultiPlayer(context: Context) : LocalPlayback(context) {
     }
 
     override fun setVolume(vol: Float): Boolean {
+        requestedVolume = vol
         return try {
-            mCurrentMediaPlayer.setVolume(vol, vol)
+            val scaled = VolumeEqualizer.scaleVolume(mCurrentMediaPlayer.audioSessionId, vol)
+            mCurrentMediaPlayer.setVolume(scaled, scaled)
             true
         } catch (e: IllegalStateException) {
             false
         }
+    }
+
+    override fun reapplyVolume() {
+        setVolume(requestedVolume)
     }
 
     /**
