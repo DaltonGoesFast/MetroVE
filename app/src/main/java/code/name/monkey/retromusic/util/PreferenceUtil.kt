@@ -694,6 +694,13 @@ object PreferenceUtil {
     val playbackScheduleRequireJack
         get() = sharedPreferences.getBoolean(PLAYBACK_SCHEDULE_REQUIRE_JACK, true)
 
+    /**
+     * When true, a new scheduled session replaces the queue with every library song, shuffled.
+     * Default on so an unattended player does not resume yesterday's partial queue.
+     */
+    val playbackScheduleShuffleLibrary
+        get() = sharedPreferences.getBoolean(PLAYBACK_SCHEDULE_SHUFFLE_LIBRARY, true)
+
     var playbackScheduleLastStart
         get() = sharedPreferences.getLong(PLAYBACK_SCHEDULE_LAST_START, 0L)
         set(value) = sharedPreferences.edit { putLong(PLAYBACK_SCHEDULE_LAST_START, value) }

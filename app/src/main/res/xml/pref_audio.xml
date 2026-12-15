@@ -34,6 +34,14 @@
         <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
             android:defaultValue="true"
             android:dependency="playback_schedule"
+            android:key="playback_schedule_shuffle_library"
+            android:layout="@layout/list_item_view_switch"
+            android:summary="@string/pref_summary_playback_schedule_shuffle_library"
+            android:title="@string/pref_title_playback_schedule_shuffle_library" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+            android:defaultValue="true"
+            android:dependency="playback_schedule"
             android:key="playback_schedule_require_jack"
             android:layout="@layout/list_item_view_switch"
             android:summary="@string/pref_summary_playback_schedule_require_jack"

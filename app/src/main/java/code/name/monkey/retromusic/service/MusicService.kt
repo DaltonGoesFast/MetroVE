@@ -794,7 +794,12 @@ class MusicService : MediaBrowserServiceCompat(),
         if (action != null) {
             serviceScope.launch {
                 when (action) {
-                    ACTION_SCHEDULE_PLAY -> beginScheduledPlayback()
+                    ACTION_SCHEDULE_PLAY -> beginScheduledPlayback(
+                        freshSession = intent.getBooleanExtra(
+                            EXTRA_SCHEDULE_FRESH_SESSION,
+                            false
+                        )
+                    )
                     ACTION_SCHEDULE_PAUSE -> if (!PlaybackSchedule.shouldBePlaying()) pause()
                     else -> {
                         restoreQueuesAndPositionIfNecessary()
@@ -916,6 +921,18 @@ class MusicService : MediaBrowserServiceCompat(),
             }
             notifyChange(QUEUE_CHANGED)
         }
+    }
+
+    /**
+     * Replaces the playing queue the same way Shuffle All does
+     * ([code.name.monkey.retromusic.helper.MusicPlayerRemote.openAndShuffleQueue]):
+     * a random song starts, shuffle mode is turned on, and the previous queue is discarded.
+     */
+    private fun openAndShuffleQueue(songs: List<Song>, startPlaying: Boolean) {
+        if (songs.isEmpty()) return
+        val startPosition = Random().nextInt(songs.size)
+        openQueue(songs, startPosition, startPlaying)
+        setShuffleMode(SHUFFLE_MODE_SHUFFLE)
     }
 
     @Synchronized
@@ -1343,18 +1360,36 @@ class MusicService : MediaBrowserServiceCompat(),
         }
     }
 
-    private suspend fun beginScheduledPlayback() {
+    /**
+     * @param freshSession true when the schedule window is opening, not when an
+     * in-progress session is restored after process death, a jack reconnect, or a
+     * settings tweak. Only a fresh session may replace the queue.
+     */
+    private suspend fun beginScheduledPlayback(freshSession: Boolean = false) {
         if (!PlaybackSchedule.shouldBePlaying()) return
         try {
-            restoreQueuesAndPositionIfNecessary()
-            if (playingQueue.isEmpty()) {
+            val shuffleLibrary = freshSession && PlaybackSchedule.shuffleLibrary
+            if (!shuffleLibrary) {
+                restoreQueuesAndPositionIfNecessary()
+            }
+            if (shuffleLibrary || playingQueue.isEmpty()) {
                 val songs = withContext(IO) { RealSongRepository(this@MusicService).songs() }
                 if (songs.isEmpty()) {
-                    playbackScheduleResume = false
-                    stopForegroundAndNotification()
-                    return
+                    if (shuffleLibrary) {
+                        restoreQueuesAndPositionIfNecessary()
+                    }
+                    if (playingQueue.isEmpty()) {
+                        playbackScheduleResume = false
+                        stopForegroundAndNotification()
+                        return
+                    }
+                } else if (shuffleLibrary) {
+                    // Skip restoring the previous queue so it cannot overwrite this one.
+                    queuesRestored = true
+                    openAndShuffleQueue(songs, false)
+                } else {
+                    openQueue(songs, 0, false)
                 }
-                openQueue(songs, 0, false)
             }
             if (repeatMode != REPEAT_MODE_ALL) {
                 repeatMode = REPEAT_MODE_ALL
@@ -1718,6 +1753,8 @@ class MusicService : MediaBrowserServiceCompat(),
         const val ACTION_PAUSE = "$RETRO_MUSIC_PACKAGE_NAME.pause"
         const val ACTION_SCHEDULE_PLAY = "$RETRO_MUSIC_PACKAGE_NAME.schedule.play"
         const val ACTION_SCHEDULE_PAUSE = "$RETRO_MUSIC_PACKAGE_NAME.schedule.pause"
+        const val EXTRA_SCHEDULE_FRESH_SESSION =
+            "$RETRO_MUSIC_PACKAGE_NAME.schedule.fresh"
         const val ACTION_STOP = "$RETRO_MUSIC_PACKAGE_NAME.stop"
         const val ACTION_SKIP = "$RETRO_MUSIC_PACKAGE_NAME.skip"
         const val ACTION_REWIND = "$RETRO_MUSIC_PACKAGE_NAME.rewind"
