@@ -27,14 +27,19 @@ import code.name.monkey.retromusic.service.VolumeEqScanScheduler
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         VolumeEqScanScheduler.update(context)
+        val reason = when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED, QUICKBOOT_POWERON -> "restore after reboot"
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> "clock changed"
+            else -> "restore after update"
+        }
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             QUICKBOOT_POWERON,
-            -> PlaybackScheduleScheduler.enforce(context, applyNow = true)
+            -> PlaybackScheduleScheduler.enforce(context, applyNow = true, reason = reason)
 
-            else -> PlaybackScheduleScheduler.enforce(context, applyNow = false)
+            else -> PlaybackScheduleScheduler.enforce(context, applyNow = false, reason = reason)
         }
 
         val widgetManager = AppWidgetManager.getInstance(context)

@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
+import code.name.monkey.retromusic.util.DiagnosticLog
 import code.name.monkey.retromusic.util.PreferenceUtil
 import code.name.monkey.retromusic.util.logD
 import code.name.monkey.retromusic.util.logE
@@ -24,7 +25,7 @@ object PlaybackScheduleScheduler {
     const val ACTION_PAUSE = "code.name.monkey.retromusic.PLAYBACK_SCHEDULE_PAUSE"
 
     fun update(context: Context) {
-        enforce(context, applyNow = false)
+        enforce(context, applyNow = false, reason = "restore after process start")
     }
 
     /**
@@ -32,10 +33,14 @@ object PlaybackScheduleScheduler {
      * pause if it is closed. Used for the settings switch, boot, and clock changes.
      * When false, only resume playback that was already supposed to be running.
      */
-    fun enforce(context: Context, applyNow: Boolean) {
+    fun enforce(context: Context, applyNow: Boolean, reason: String = "schedule") {
         if (!PlaybackSchedule.isEnabled) {
+            val resume = PreferenceUtil.playbackScheduleResume
             cancel(context)
             PreferenceUtil.playbackScheduleResume = false
+            if (applyNow || resume || reason.contains("toggled") || reason.contains("hours")) {
+                DiagnosticLog.i("Schedule", "schedule off ($reason); alarms cancelled")
+            }
             return
         }
         schedule(context)
@@ -45,10 +50,10 @@ object PlaybackScheduleScheduler {
                 // window (or enabling the schedule while it is open) is a new session.
                 val freshSession = applyNow && !PreferenceUtil.playbackScheduleResume
                 PreferenceUtil.playbackScheduleResume = true
-                startPlayback(context, freshSession)
+                startPlayback(context, freshSession, reason)
             }
         } else if (applyNow || PreferenceUtil.playbackScheduleResume) {
-            pausePlayback(context)
+            pausePlayback(context, reason)
             PreferenceUtil.playbackScheduleResume = false
         }
     }
@@ -76,7 +81,11 @@ object PlaybackScheduleScheduler {
         cancelOne(alarmManager, app, ACTION_PAUSE, REQUEST_PAUSE)
     }
 
-    fun startPlayback(context: Context, freshSession: Boolean = false) {
+    fun startPlayback(
+        context: Context,
+        freshSession: Boolean = false,
+        reason: String = "schedule",
+    ) {
         val app = context.applicationContext
         try {
             val handoff = app.getSystemService<PowerManager>()
@@ -90,18 +99,23 @@ object PlaybackScheduleScheduler {
         val intent = Intent(app, MusicService::class.java).apply {
             action = MusicService.ACTION_SCHEDULE_PLAY
             putExtra(MusicService.EXTRA_SCHEDULE_FRESH_SESSION, freshSession)
+            putExtra(MusicService.EXTRA_SCHEDULE_REASON, reason)
         }
         try {
             ContextCompat.startForegroundService(app, intent)
         } catch (e: Exception) {
+            DiagnosticLog.e("Schedule", "could not start playback service ($reason)", e)
             logE(e)
         }
     }
 
-    fun pausePlayback(context: Context) {
+    fun pausePlayback(context: Context, reason: String = "schedule window ended") {
+        DiagnosticLog.i("Schedule", "session stop ($reason)")
         val app = context.applicationContext
         app.sendBroadcast(
-            Intent(MusicService.ACTION_SCHEDULE_PAUSE).setPackage(app.packageName)
+            Intent(MusicService.ACTION_SCHEDULE_PAUSE)
+                .setPackage(app.packageName)
+                .putExtra(MusicService.EXTRA_SCHEDULE_REASON, reason)
         )
     }
 

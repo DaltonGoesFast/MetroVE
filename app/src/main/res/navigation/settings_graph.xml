@@ -76,6 +76,14 @@
             app:popExitAnim="@anim/retro_fragment_close_exit" />
 
         <action
+            android:id="@+id/action_mainSettingsFragment_to_diagnosticsSettingsFragment"
+            app:destination="@id/diagnosticsSettingsFragment"
+            app:enterAnim="@anim/retro_fragment_open_enter"
+            app:exitAnim="@anim/retro_fragment_open_exit"
+            app:popEnterAnim="@anim/retro_fragment_close_enter"
+            app:popExitAnim="@anim/retro_fragment_close_exit" />
+
+        <action
             android:id="@+id/action_mainSettingsFragment_to_backupFragment"
             app:destination="@id/backup_fragment"
             app:enterAnim="@anim/retro_fragment_open_enter"
@@ -109,6 +117,11 @@
         android:id="@+id/otherSettingsFragment"
         android:name="code.name.monkey.retromusic.fragments.settings.OtherSettingsFragment"
         android:label="Other" />
+
+    <fragment
+        android:id="@+id/diagnosticsSettingsFragment"
+        android:name="code.name.monkey.retromusic.fragments.settings.DiagnosticsSettingsFragment"
+        android:label="@string/diagnostics" />
 
     <fragment
         android:id="@+id/personalizeSettingsFragment"

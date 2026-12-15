@@ -27,6 +27,7 @@ import code.name.monkey.appthemehelper.util.MaterialValueHelper
 import code.name.monkey.appthemehelper.util.VersionUtils
 import code.name.monkey.retromusic.R
 import code.name.monkey.retromusic.activities.MainActivity
+import code.name.monkey.retromusic.model.Song
 import code.name.monkey.retromusic.appwidgets.base.BaseAppWidget
 import code.name.monkey.retromusic.extensions.getTintedDrawable
 import code.name.monkey.retromusic.glide.RetroGlideExtension
@@ -34,14 +35,17 @@ import code.name.monkey.retromusic.service.MusicService
 import code.name.monkey.retromusic.service.MusicService.Companion.ACTION_REWIND
 import code.name.monkey.retromusic.service.MusicService.Companion.ACTION_SKIP
 import code.name.monkey.retromusic.service.MusicService.Companion.ACTION_TOGGLE_PAUSE
+import code.name.monkey.retromusic.appwidgets.base.WidgetArt
 import code.name.monkey.retromusic.util.PreferenceUtil
-import code.name.monkey.retromusic.util.RetroUtil
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.target.Target
 import com.bumptech.glide.request.transition.Transition
 
 class AppWidgetBig : BaseAppWidget() {
+    override val widgetName: String = NAME
+
     private var target: Target<Bitmap>? = null // for cancellation
 
     /**
@@ -87,65 +91,19 @@ class AppWidgetBig : BaseAppWidget() {
      * Update all active widget instances by pushing changes
      */
     override fun performUpdate(service: MusicService, appWidgetIds: IntArray?) {
-        val appWidgetView = RemoteViews(
-            service.packageName, R.layout.app_widget_big
-        )
-
         val isPlaying = service.isPlaying
         val song = service.currentSong
-
-        // Set the titles and artwork
-        if (song.title.isEmpty() && song.artistName.isEmpty()) {
-            appWidgetView.setViewVisibility(
-                R.id.media_titles,
-                View.INVISIBLE
-            )
-        } else {
-            appWidgetView.setViewVisibility(
-                R.id.media_titles,
-                View.VISIBLE
-            )
-            appWidgetView.setTextViewText(R.id.title, song.title)
-            appWidgetView.setTextViewText(
-                R.id.text,
-                getSongArtistAndAlbum(song)
-            )
-        }
-
-        val primaryColor = MaterialValueHelper.getPrimaryTextColor(service, false)
-        // Set correct drawable for pause state
-        val playPauseRes =
-            if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow_white_32dp
-        appWidgetView.setImageViewBitmap(
-            R.id.button_toggle_play_pause,
-            service.getTintedDrawable(
-                playPauseRes,
-                primaryColor
-            ).toBitmap()
+        val (imageWidth, imageHeight) = WidgetArt.targetSize(
+            service,
+            appWidgetIds,
+            AppWidgetBig::class.java,
+            service.resources.getDimensionPixelSize(R.dimen.app_widget_big_min_width),
+            service.resources.getDimensionPixelSize(R.dimen.app_widget_big_min_height),
         )
 
-        // Set prev/next button drawables
-        appWidgetView.setImageViewBitmap(
-            R.id.button_next,
-            service.getTintedDrawable(
-                R.drawable.ic_skip_next,
-                primaryColor
-            ).toBitmap()
-        )
-        appWidgetView.setImageViewBitmap(
-            R.id.button_prev,
-            service.getTintedDrawable(
-                R.drawable.ic_skip_previous,
-                primaryColor
-            ).toBitmap()
-        )
-
-        // Link actions buttons to intents
-        linkButtons(service, appWidgetView)
-
-        // Load the album cover async and push the update on completion
-        val p = RetroUtil.getScreenSize(service)
-        val widgetImageSize = p.x.coerceAtMost(p.y)
+        // Load the album cover async and push the update on completion.
+        // The request is the widget's real size, not the screen, and AT_MOST keeps
+        // Glide from returning the next larger power-of-two decode.
         val appContext = service.applicationContext
         service.runOnUiThread {
             if (target != null) {
@@ -153,36 +111,65 @@ class AppWidgetBig : BaseAppWidget() {
             }
             target = Glide.with(appContext)
                 .asBitmap()
-                //.checkIgnoreMediaStore()
                 .load(RetroGlideExtension.getSongModel(song))
-                .into(object : CustomTarget<Bitmap>(widgetImageSize, widgetImageSize) {
+                .disallowHardwareConfig()
+                .downsample(DownsampleStrategy.AT_MOST)
+                .centerCrop()
+                .override(imageWidth, imageHeight)
+                .into(object : CustomTarget<Bitmap>(imageWidth, imageHeight) {
                     override fun onResourceReady(
                         resource: Bitmap,
                         transition: Transition<in Bitmap>?,
                     ) {
-                        update(resource)
+                        deliver(resource)
                     }
 
                     override fun onLoadFailed(errorDrawable: Drawable?) {
                         super.onLoadFailed(errorDrawable)
-                        update(null)
+                        deliver(null)
                     }
 
                     override fun onLoadCleared(placeholder: Drawable?) {}
 
-                    private fun update(bitmap: Bitmap?) {
-                        if (bitmap == null) {
-                            appWidgetView.setImageViewResource(
-                                R.id.image,
-                                R.drawable.default_audio_art
-                            )
-                        } else {
-                            appWidgetView.setImageViewBitmap(R.id.image, bitmap)
-                        }
-                        pushUpdate(appContext, appWidgetIds, appWidgetView)
+                    private fun deliver(bitmap: Bitmap?) {
+                        pushArtworkUpdate(
+                            appContext,
+                            appWidgetIds,
+                            R.layout.app_widget_big,
+                            R.id.image,
+                            bitmap,
+                            imageWidth,
+                            imageHeight,
+                        ) { views -> bindViews(views, service, song, isPlaying) }
                     }
                 })
         }
+    }
+
+    private fun bindViews(views: RemoteViews, service: MusicService, song: Song, isPlaying: Boolean) {
+        if (song.title.isEmpty() && song.artistName.isEmpty()) {
+            views.setViewVisibility(R.id.media_titles, View.INVISIBLE)
+        } else {
+            views.setViewVisibility(R.id.media_titles, View.VISIBLE)
+            views.setTextViewText(R.id.title, song.title)
+            views.setTextViewText(R.id.text, getSongArtistAndAlbum(song))
+        }
+        val primaryColor = MaterialValueHelper.getPrimaryTextColor(service, false)
+        val playPauseRes =
+            if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow_white_32dp
+        views.setImageViewBitmap(
+            R.id.button_toggle_play_pause,
+            service.getTintedDrawable(playPauseRes, primaryColor).toBitmap()
+        )
+        views.setImageViewBitmap(
+            R.id.button_next,
+            service.getTintedDrawable(R.drawable.ic_skip_next, primaryColor).toBitmap()
+        )
+        views.setImageViewBitmap(
+            R.id.button_prev,
+            service.getTintedDrawable(R.drawable.ic_skip_previous, primaryColor).toBitmap()
+        )
+        linkButtons(service, views)
     }
 
     /**

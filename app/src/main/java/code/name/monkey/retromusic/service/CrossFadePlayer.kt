@@ -13,6 +13,7 @@ import code.name.monkey.retromusic.helper.MusicPlayerRemote
 import code.name.monkey.retromusic.model.Song
 import code.name.monkey.retromusic.service.AudioFader.Companion.createFadeAnimator
 import code.name.monkey.retromusic.service.playback.Playback.PlaybackCallbacks
+import code.name.monkey.retromusic.util.DiagnosticLog
 import code.name.monkey.retromusic.util.PreferenceUtil
 import code.name.monkey.retromusic.util.logE
 import kotlinx.coroutines.*
@@ -285,6 +286,7 @@ class CrossFadePlayer(context: Context) : LocalPlayback(context) {
         mp?.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
         context.showToast(R.string.unplayable_file)
         logE(what.toString() + extra)
+        DiagnosticLog.e("Playback", "MediaPlayer error what=$what extra=$extra")
         return false
     }
 

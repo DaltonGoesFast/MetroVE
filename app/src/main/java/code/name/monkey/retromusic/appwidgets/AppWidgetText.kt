@@ -34,6 +34,7 @@ import code.name.monkey.retromusic.service.MusicService.Companion.ACTION_TOGGLE_
 import code.name.monkey.retromusic.util.PreferenceUtil
 
 class AppWidgetText : BaseAppWidget() {
+    override val widgetName: String = NAME
     override fun defaultAppWidget(context: Context, appWidgetIds: IntArray) {
         val appWidgetView = RemoteViews(context.packageName, R.layout.app_widget_text)
 

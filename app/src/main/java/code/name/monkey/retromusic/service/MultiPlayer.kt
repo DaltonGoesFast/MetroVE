@@ -22,6 +22,7 @@ import code.name.monkey.retromusic.extensions.showToast
 import code.name.monkey.retromusic.extensions.uri
 import code.name.monkey.retromusic.model.Song
 import code.name.monkey.retromusic.service.playback.Playback.PlaybackCallbacks
+import code.name.monkey.retromusic.util.DiagnosticLog
 import code.name.monkey.retromusic.util.PreferenceUtil.isGapLessPlayback
 import code.name.monkey.retromusic.util.logE
 
@@ -255,6 +256,7 @@ class MultiPlayer(context: Context) : LocalPlayback(context) {
         mCurrentMediaPlayer.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
         context.showToast(R.string.unplayable_file)
         logE(what.toString() + extra)
+        DiagnosticLog.e("Playback", "MediaPlayer error what=$what extra=$extra")
         return false
     }
 
