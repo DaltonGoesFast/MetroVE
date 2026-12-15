@@ -115,7 +115,11 @@ class AudioSettings : AbsSettingsFragment() {
                 if (enabled) {
                     PlaybackScheduleScheduler.promptReliability(requireActivity())
                 }
-                PlaybackScheduleScheduler.enforce(requireContext(), applyNow = enabled)
+                PlaybackScheduleScheduler.enforce(
+                    requireContext(),
+                    applyNow = enabled,
+                    reason = if (enabled) "schedule toggled on" else "schedule toggled off",
+                )
                 refreshPlaybackSchedule()
             }
             true
@@ -146,7 +150,11 @@ class AudioSettings : AbsSettingsFragment() {
                 if (!isAdded) return@post
                 refreshPlaybackSchedule()
                 if (PlaybackSchedule.shouldBePlaying() && PreferenceUtil.playbackScheduleResume) {
-                    PlaybackScheduleScheduler.enforce(requireContext(), applyNow = false)
+                    PlaybackScheduleScheduler.enforce(
+                        requireContext(),
+                        applyNow = false,
+                        reason = "jack requirement changed",
+                    )
                 }
             }
             true
@@ -156,7 +164,11 @@ class AudioSettings : AbsSettingsFragment() {
 
     private fun enforceScheduleAfterEdit(wasOpen: Boolean) {
         val nowOpen = PlaybackSchedule.shouldBePlaying()
-        PlaybackScheduleScheduler.enforce(requireContext(), applyNow = wasOpen != nowOpen)
+        PlaybackScheduleScheduler.enforce(
+            requireContext(),
+            applyNow = wasOpen != nowOpen,
+            reason = "schedule hours changed",
+        )
         refreshPlaybackSchedule()
     }
 

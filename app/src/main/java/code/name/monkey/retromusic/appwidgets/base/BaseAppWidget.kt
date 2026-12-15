@@ -34,8 +34,12 @@ import code.name.monkey.retromusic.service.MusicService.Companion.EXTRA_APP_WIDG
 import code.name.monkey.retromusic.service.MusicService.Companion.FAVORITE_STATE_CHANGED
 import code.name.monkey.retromusic.service.MusicService.Companion.META_CHANGED
 import code.name.monkey.retromusic.service.MusicService.Companion.PLAY_STATE_CHANGED
+import code.name.monkey.retromusic.util.DiagnosticLog
 
 abstract class BaseAppWidget : AppWidgetProvider() {
+
+    protected open val widgetName: String
+        get() = javaClass.simpleName
 
     /**
      * {@inheritDoc}
@@ -64,17 +68,86 @@ abstract class BaseAppWidget : AppWidgetProvider() {
         }
     }
 
+    /**
+     * @return false when the system rejected the update. The exception is logged and
+     * swallowed so a widget can never take down the process.
+     */
     protected fun pushUpdate(
         context: Context,
         appWidgetIds: IntArray?,
         views: RemoteViews
-    ) {
-        val appWidgetManager = AppWidgetManager.getInstance(context)
-        if (appWidgetIds != null) {
-            appWidgetManager.updateAppWidget(appWidgetIds, views)
-        } else {
-            appWidgetManager.updateAppWidget(ComponentName(context, javaClass), views)
+    ): Boolean {
+        return try {
+            val appWidgetManager = AppWidgetManager.getInstance(context)
+            if (appWidgetIds != null) {
+                appWidgetManager.updateAppWidget(appWidgetIds, views)
+            } else {
+                appWidgetManager.updateAppWidget(ComponentName(context, javaClass), views)
+            }
+            true
+        } catch (error: Exception) {
+            if (isRemoteViewsTooLarge(error)) {
+                DiagnosticLog.w("Widget", "$widgetName update failed: ${error.message}")
+            } else {
+                DiagnosticLog.e("Widget", "$widgetName update failed", error)
+            }
+            false
         }
+    }
+
+    /**
+     * Pushes [views] built by [bind] plus album art scaled to the widget and to the
+     * device bitmap cap. If the system still rejects the update, pushes the same
+     * views again with the default art resource and no bitmap.
+     */
+    protected fun pushArtworkUpdate(
+        context: Context,
+        appWidgetIds: IntArray?,
+        layoutId: Int,
+        imageViewId: Int,
+        bitmap: Bitmap?,
+        maxWidth: Int,
+        maxHeight: Int,
+        bind: (RemoteViews) -> Unit,
+    ) {
+        val budget = WidgetArt.albumBudgetBytes(context)
+        fun assemble(art: Bitmap?): RemoteViews {
+            val views = RemoteViews(context.packageName, layoutId)
+            bind(views)
+            if (art == null) {
+                views.setImageViewResource(imageViewId, R.drawable.default_audio_art)
+            } else {
+                val scaled = WidgetArt.scale(art, maxWidth, maxHeight, budget)
+                if (art.allocationByteCount > budget) {
+                    DiagnosticLog.i(
+                        "Widget",
+                        "$widgetName scaled album art ${art.width}x${art.height} " +
+                            "(${art.allocationByteCount} bytes) to ${scaled.width}x${scaled.height} " +
+                            "(${scaled.allocationByteCount} bytes); cap $budget"
+                    )
+                }
+                views.setImageViewBitmap(imageViewId, scaled)
+            }
+            return views
+        }
+        if (pushUpdate(context, appWidgetIds, assemble(bitmap))) return
+        if (bitmap == null) return
+        DiagnosticLog.w(
+            "Widget",
+            "$widgetName update rejected; retrying without album art"
+        )
+        if (!pushUpdate(context, appWidgetIds, assemble(null))) {
+            DiagnosticLog.e("Widget", "$widgetName update failed even without album art")
+        }
+    }
+
+    private fun isRemoteViewsTooLarge(error: Throwable): Boolean {
+        val message = error.message.orEmpty()
+        if (error is android.os.TransactionTooLargeException) return true
+        if (message.contains("bitmap memory", ignoreCase = true)) return true
+        if (message.contains("TransactionTooLarge", ignoreCase = true)) return true
+        val cause = error.cause
+        return cause != null && cause !== error && isRemoteViewsTooLarge(cause)
     }
 
     /**
@@ -143,7 +216,7 @@ abstract class BaseAppWidget : AppWidgetProvider() {
             bl: Float,
             br: Float
         ): Bitmap? {
-            if (drawable == null) {
+            if (drawable == null || width < 1 || height < 1) {
                 return null
             }
 
@@ -163,6 +236,9 @@ abstract class BaseAppWidget : AppWidgetProvider() {
                     RectF(0f, 0f, width.toFloat(), height.toFloat()), tl, tr, bl, br
                 ), paint
             )
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
 
             return rounded
         }

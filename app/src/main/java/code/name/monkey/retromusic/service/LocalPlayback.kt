@@ -18,6 +18,7 @@ import code.name.monkey.appthemehelper.util.VersionUtils
 import code.name.monkey.retromusic.R
 import code.name.monkey.retromusic.extensions.showToast
 import code.name.monkey.retromusic.service.playback.Playback
+import code.name.monkey.retromusic.util.DiagnosticLog
 import code.name.monkey.retromusic.util.PreferenceUtil.isAudioFocusEnabled
 import code.name.monkey.retromusic.util.PreferenceUtil.playbackPitch
 import code.name.monkey.retromusic.util.PreferenceUtil.playbackSpeed
@@ -36,7 +37,14 @@ abstract class LocalPlayback(val context: Context) : Playback, MediaPlayer.OnErr
             if (intent.action != null
                 && intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY
             ) {
-                if (PlaybackSchedule.shouldBePlaying()) return
+                if (PlaybackSchedule.shouldBePlaying()) {
+                    DiagnosticLog.i(
+                        "Output",
+                        "audio output changed during scheduled playback; not pausing"
+                    )
+                    return
+                }
+                DiagnosticLog.i("Output", "audio output disconnected; pausing")
                 val serviceIntent = Intent(context, MusicService::class.java)
                 serviceIntent.action = MusicService.ACTION_PAUSE
                 context.startService(serviceIntent)
@@ -48,8 +56,10 @@ abstract class LocalPlayback(val context: Context) : Playback, MediaPlayer.OnErr
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         if (PlaybackSchedule.shouldBePlaying() && focusChange != AudioManager.AUDIOFOCUS_GAIN) {
+            DiagnosticLog.i("AudioFocus", "ignored ${focusName(focusChange)} during scheduled playback")
             return@OnAudioFocusChangeListener
         }
+        DiagnosticLog.i("AudioFocus", focusName(focusChange))
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (!isPlaying && isPausedByTransientLossOfFocus) {
@@ -145,6 +155,7 @@ abstract class LocalPlayback(val context: Context) : Playback, MediaPlayer.OnErr
             }
             player.prepareAsync()
         } catch (e: Exception) {
+            DiagnosticLog.e("Playback", "setDataSource failed", e)
             completion(false)
             e.printStackTrace()
         }
@@ -170,10 +181,22 @@ abstract class LocalPlayback(val context: Context) : Playback, MediaPlayer.OnErr
     }
 
     private fun requestFocus(): Boolean {
-        return AudioManagerCompat.requestAudioFocus(
+        val granted = AudioManagerCompat.requestAudioFocus(
             audioManager!!,
             audioFocusRequest
         ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        DiagnosticLog.i("AudioFocus", if (granted) "request granted" else "request denied")
+        return granted
+    }
+
+    private fun focusName(focusChange: Int): String {
+        return when (focusChange) {
+            AudioManager.AUDIOFOCUS_GAIN -> "gain"
+            AudioManager.AUDIOFOCUS_LOSS -> "loss"
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "loss_transient"
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "loss_transient_can_duck"
+            else -> focusChange.toString()
+        }
     }
 
     private fun abandonFocus() {

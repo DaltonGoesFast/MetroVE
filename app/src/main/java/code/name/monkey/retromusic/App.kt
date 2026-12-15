@@ -25,6 +25,7 @@ import code.name.monkey.retromusic.appshortcuts.DynamicShortcutManager
 import code.name.monkey.retromusic.helper.WallpaperAccentManager
 import code.name.monkey.retromusic.service.PlaybackScheduleScheduler
 import code.name.monkey.retromusic.service.VolumeEqScanScheduler
+import code.name.monkey.retromusic.util.DiagnosticLog
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
@@ -35,6 +36,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        DiagnosticLog.install(this)
 
         startKoin {
             androidContext(this@App)
@@ -55,6 +57,9 @@ class App : Application() {
         // setting Error activity
         CaocConfig.Builder.create().errorActivity(ErrorActivity::class.java)
             .restartActivity(MainActivity::class.java).apply()
+        // Log the crash, then let the existing error activity handle it.
+        DiagnosticLog.chainUncaughtHandler()
+        DiagnosticLog.i("App", "started")
 
         // Set Default values for now playing preferences
         // This will reduce startup time for now playing settings fragment as Preference listener of AbsSlidingMusicPanelActivity won't be called

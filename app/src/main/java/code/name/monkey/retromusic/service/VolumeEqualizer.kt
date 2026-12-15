@@ -6,6 +6,7 @@ import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
 import code.name.monkey.retromusic.model.Song
+import code.name.monkey.retromusic.util.DiagnosticLog
 import code.name.monkey.retromusic.util.PreferenceUtil
 import code.name.monkey.retromusic.util.logD
 import code.name.monkey.retromusic.util.logE
@@ -234,8 +235,16 @@ object VolumeEqualizer {
         session.peak = measured.peak
         sessions[sessionId] = session
         logD("level $title: ${measured.gainDb} dB")
-
         val target = measured.gainDb
+        val decision = when {
+            abs(target) < 0.5f -> "leave unchanged"
+            target < 0f -> "cut with player volume"
+            else -> "boost with LoudnessEnhancer"
+        }
+        DiagnosticLog.i(
+            "Volume",
+            "level \"$title\": ${"%.1f".format(target)} dB, peak ${"%.2f".format(measured.peak)}; $decision"
+        )
         if (abs(target) < 0.5f) {
             releaseEffect(session.effect)
             session.effect = null
@@ -308,6 +317,7 @@ object VolumeEqualizer {
             session.effect = created
         } catch (e: Exception) {
             logE("LoudnessEnhancer: ${e.message}")
+            DiagnosticLog.w("Volume", "LoudnessEnhancer failed, using peak-safe volume: ${e.message}")
             // Fall back to peak-safe volume only (no boost beyond unity).
             releaseEffect(session.effect)
             session.effect = null

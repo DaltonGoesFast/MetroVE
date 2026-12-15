@@ -20,7 +20,11 @@ class PlaybackScheduleReceiver : BroadcastReceiver() {
                 PlaybackScheduleScheduler.schedule(context)
                 if (PlaybackSchedule.shouldBePlaying()) {
                     PreferenceUtil.playbackScheduleResume = true
-                    PlaybackScheduleScheduler.startPlayback(context, freshSession = true)
+                    PlaybackScheduleScheduler.startPlayback(
+                        context,
+                        freshSession = true,
+                        reason = "alarm",
+                    )
                 }
             }
 
@@ -28,7 +32,7 @@ class PlaybackScheduleReceiver : BroadcastReceiver() {
                 PlaybackScheduleScheduler.schedule(context)
                 if (!PlaybackSchedule.shouldBePlaying()) {
                     PreferenceUtil.playbackScheduleResume = false
-                    PlaybackScheduleScheduler.pausePlayback(context)
+                    PlaybackScheduleScheduler.pausePlayback(context, reason = "alarm")
                 }
             }
         }

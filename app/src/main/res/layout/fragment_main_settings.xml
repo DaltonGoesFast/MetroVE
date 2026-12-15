@@ -79,6 +79,15 @@
             app:settingListItemTitle="@string/others" />
 
         <code.name.monkey.retromusic.views.SettingListItemView
+            android:id="@+id/diagnosticsSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:settingListItemIcon="@drawable/ic_bug_report"
+            app:settingListItemIconColor="@color/md_deep_purple_400"
+            app:settingListItemText="@string/diagnostics_summary"
+            app:settingListItemTitle="@string/diagnostics" />
+
+        <code.name.monkey.retromusic.views.SettingListItemView
             android:id="@+id/backup_restore_settings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

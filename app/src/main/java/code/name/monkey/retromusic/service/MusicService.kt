@@ -74,6 +74,7 @@ import code.name.monkey.retromusic.service.notification.PlayingNotificationClass
 import code.name.monkey.retromusic.service.notification.PlayingNotificationImpl24
 import code.name.monkey.retromusic.service.playback.Playback
 import code.name.monkey.retromusic.service.playback.Playback.PlaybackCallbacks
+import code.name.monkey.retromusic.util.DiagnosticLog
 import code.name.monkey.retromusic.util.MusicUtil
 import code.name.monkey.retromusic.util.MusicUtil.toggleFavorite
 import code.name.monkey.retromusic.util.PackageValidator
@@ -288,6 +289,7 @@ class MusicService : MediaBrowserServiceCompat(),
                 if (BluetoothDevice.ACTION_ACL_CONNECTED == action && isBluetoothSpeaker) {
                     @Suppress("Deprecation")
                     if (getSystemService<AudioManager>()!!.isBluetoothA2dpOn) {
+                        DiagnosticLog.i("Output", "bluetooth audio connected; resuming playback")
                         play()
                     }
                 }
@@ -303,15 +305,26 @@ class MusicService : MediaBrowserServiceCompat(),
                 0 -> {
                     if (PlaybackSchedule.shouldBePlaying()) {
                         if (PlaybackSchedule.requireJack) {
+                            DiagnosticLog.i(
+                                "Output",
+                                "headphone jack unplugged; playback paused; resume blocked until the jack is connected"
+                            )
                             pausedByUnplug = true
                             pause(clearScheduleResume = false)
                             PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+                        } else {
+                            DiagnosticLog.i(
+                                "Output",
+                                "headphone jack unplugged during scheduled playback; still playing"
+                            )
                         }
                     } else {
+                        DiagnosticLog.i("Output", "headphone jack unplugged; playback paused")
                         pause()
                     }
                 }
                 1 -> {
+                    DiagnosticLog.i("Output", "headphone jack connected")
                     if (PlaybackSchedule.shouldBePlaying() &&
                         PlaybackSchedule.requireJack &&
                         pausedByUnplug
@@ -320,10 +333,13 @@ class MusicService : MediaBrowserServiceCompat(),
                         applyScheduleVolume()
                         PlaybackSchedule.recordStart()
                         if (currentSong != emptySong) {
+                            DiagnosticLog.i("Schedule", "session resumed (jack reconnected)")
                             play()
                         } else {
                             receivedHeadsetConnected = true
-                            serviceScope.launch { beginScheduledPlayback() }
+                            serviceScope.launch {
+                                beginScheduledPlayback(reason = "jack reconnected")
+                            }
                         }
                     } else if (!PlaybackSchedule.shouldBePlaying() && isHeadsetPlugged) {
                         // Check whether the current song is empty which means the playing queue hasn't restored yet
@@ -393,9 +409,14 @@ class MusicService : MediaBrowserServiceCompat(),
         mPackageValidator = PackageValidator(this, R.xml.allowed_media_browser_callers)
         mMusicProvider.setMusicService(this)
         storage = PersistentStorage.getInstance(this)
+        DiagnosticLog.i(
+            "Service",
+            "started (scheduleResume=$playbackScheduleResume, windowOpen=${PlaybackSchedule.shouldBePlaying()})"
+        )
     }
 
     override fun onDestroy() {
+        DiagnosticLog.i("Service", "stopped")
         unregisterReceiver(widgetIntentReceiver)
         unregisterReceiver(updateFavoriteReceiver)
         unregisterReceiver(lockScreenReceiver)
@@ -477,6 +498,7 @@ class MusicService : MediaBrowserServiceCompat(),
     }
 
     fun clearQueue() {
+        DiagnosticLog.i("Queue", "cleared ${playingQueue.size} songs")
         playingQueue.clear()
         originalPlayingQueue.clear()
         setPosition(-1)
@@ -798,7 +820,8 @@ class MusicService : MediaBrowserServiceCompat(),
                         freshSession = intent.getBooleanExtra(
                             EXTRA_SCHEDULE_FRESH_SESSION,
                             false
-                        )
+                        ),
+                        reason = intent.getStringExtra(EXTRA_SCHEDULE_REASON) ?: "alarm",
                     )
                     ACTION_SCHEDULE_PAUSE -> if (!PlaybackSchedule.shouldBePlaying()) pause()
                     else -> {
@@ -828,7 +851,7 @@ class MusicService : MediaBrowserServiceCompat(),
             }
         } else if (PlaybackSchedule.shouldBePlaying() && playbackScheduleResume) {
             serviceScope.launch {
-                beginScheduledPlayback()
+                beginScheduledPlayback(reason = "restore after process death")
             }
         }
         if (PlaybackSchedule.shouldBePlaying()) {
@@ -929,6 +952,7 @@ class MusicService : MediaBrowserServiceCompat(),
      * a random song starts, shuffle mode is turned on, and the previous queue is discarded.
      */
     private fun openAndShuffleQueue(songs: List<Song>, startPlaying: Boolean) {
+        DiagnosticLog.i("Queue", "schedule shuffle-all ${songs.size} songs")
         if (songs.isEmpty()) return
         val startPosition = Random().nextInt(songs.size)
         openQueue(songs, startPosition, startPlaying)
@@ -962,6 +986,10 @@ class MusicService : MediaBrowserServiceCompat(),
     @Synchronized
     fun play() {
         if (scheduleBlocksWithoutJack()) {
+            DiagnosticLog.i(
+                "Output",
+                "playback blocked: headphone jack required but not connected"
+            )
             pausedByUnplug = true
             playbackScheduleResume = true
             PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
@@ -1006,6 +1034,10 @@ class MusicService : MediaBrowserServiceCompat(),
                         scheduleSkips < playingQueue.size
                     if (canSkip) {
                         PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_UNPLAYABLE)
+                        DiagnosticLog.w(
+                            "Playback",
+                            "unplayable track at $position, skipping ($scheduleSkips)"
+                        )
                         if (scheduleSkips == 0) {
                             runOnUiThread {
                                 showToast(R.string.unplayable_file)
@@ -1018,6 +1050,7 @@ class MusicService : MediaBrowserServiceCompat(),
                         if (PlaybackSchedule.shouldBePlaying() && playingQueue.isNotEmpty()) {
                             PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_GAVE_UP)
                         }
+                        DiagnosticLog.e("Playback", "unplayable track at $position, gave up")
                         scheduleSkips = 0
                         runOnUiThread {
                             showToast(R.string.unplayable_file)
@@ -1365,8 +1398,14 @@ class MusicService : MediaBrowserServiceCompat(),
      * in-progress session is restored after process death, a jack reconnect, or a
      * settings tweak. Only a fresh session may replace the queue.
      */
-    private suspend fun beginScheduledPlayback(freshSession: Boolean = false) {
-        if (!PlaybackSchedule.shouldBePlaying()) return
+    private suspend fun beginScheduledPlayback(
+        freshSession: Boolean = false,
+        reason: String = "restore",
+    ) {
+        if (!PlaybackSchedule.shouldBePlaying()) {
+            DiagnosticLog.i("Schedule", "session start skipped: window closed ($reason)")
+            return
+        }
         try {
             val shuffleLibrary = freshSession && PlaybackSchedule.shuffleLibrary
             if (!shuffleLibrary) {
@@ -1381,6 +1420,7 @@ class MusicService : MediaBrowserServiceCompat(),
                     if (playingQueue.isEmpty()) {
                         playbackScheduleResume = false
                         stopForegroundAndNotification()
+                        DiagnosticLog.w("Schedule", "session not started: no songs ($reason)")
                         return
                     }
                 } else if (shuffleLibrary) {
@@ -1398,13 +1438,22 @@ class MusicService : MediaBrowserServiceCompat(),
             if (PlaybackSchedule.requireJack && !isWiredHeadsetConnected()) {
                 pausedByUnplug = true
                 PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
+                DiagnosticLog.i(
+                    "Schedule",
+                    "session waiting: headphone jack required but not connected ($reason, fresh=$freshSession)"
+                )
                 return
             }
             pausedByUnplug = false
             applyScheduleVolume()
             PlaybackSchedule.recordStart()
+            DiagnosticLog.i(
+                "Schedule",
+                "session started ($reason, fresh=$freshSession, tracks=${playingQueue.size})"
+            )
             play()
         } catch (e: Exception) {
+            DiagnosticLog.e("Schedule", "session start failed ($reason)", e)
             logE(e)
         }
     }
@@ -1424,7 +1473,9 @@ class MusicService : MediaBrowserServiceCompat(),
                 PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
             }
         } else if (pausedByUnplug) {
-            serviceScope.launch { beginScheduledPlayback() }
+            serviceScope.launch {
+                beginScheduledPlayback(reason = "jack requirement turned off")
+            }
         }
     }
 
@@ -1451,6 +1502,10 @@ class MusicService : MediaBrowserServiceCompat(),
             .coerceIn(1, max)
         val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (current == target) return
+        DiagnosticLog.i(
+            "Schedule",
+            "volume set to $target/$max (${playbackScheduleVolumePercent}%)"
+        )
         enforcingScheduleVolume = true
         try {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
@@ -1483,10 +1538,12 @@ class MusicService : MediaBrowserServiceCompat(),
         PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_STALLED)
         val canSkip = playingQueue.size > 1 && scheduleSkips < playingQueue.size
         if (canSkip) {
+            DiagnosticLog.w("Playback", "track stalled, skipping")
             scheduleSkips++
             playNextSong(true)
         } else {
             PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_GAVE_UP)
+            DiagnosticLog.e("Playback", "track stalled, gave up")
             scheduleSkips = 0
             pause(clearScheduleResume = true)
         }
@@ -1755,6 +1812,8 @@ class MusicService : MediaBrowserServiceCompat(),
         const val ACTION_SCHEDULE_PAUSE = "$RETRO_MUSIC_PACKAGE_NAME.schedule.pause"
         const val EXTRA_SCHEDULE_FRESH_SESSION =
             "$RETRO_MUSIC_PACKAGE_NAME.schedule.fresh"
+        const val EXTRA_SCHEDULE_REASON =
+            "$RETRO_MUSIC_PACKAGE_NAME.schedule.reason"
         const val ACTION_STOP = "$RETRO_MUSIC_PACKAGE_NAME.stop"
         const val ACTION_SKIP = "$RETRO_MUSIC_PACKAGE_NAME.skip"
         const val ACTION_REWIND = "$RETRO_MUSIC_PACKAGE_NAME.rewind"

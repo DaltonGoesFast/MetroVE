@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreferenceCategory
+        android:layout="@layout/preference_category_title"
+        android:title="@string/pref_header_diagnostics">
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATESwitchPreference
+            android:defaultValue="true"
+            android:key="diagnostics_enabled"
+            android:layout="@layout/list_item_view_switch"
+            android:summary="@string/pref_summary_diagnostics_enabled"
+            android:title="@string/pref_title_diagnostics_enabled"
+            app:icon="@drawable/ic_bug_report" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:key="diagnostics_share"
+            android:layout="@layout/list_item_view"
+            android:summary="@string/pref_summary_diagnostics_share"
+            android:title="@string/pref_title_diagnostics_share"
+            app:icon="@drawable/ic_share" />
+
+        <code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreference
+            android:key="diagnostics_clear"
+            android:layout="@layout/list_item_view"
+            android:summary="@string/pref_summary_diagnostics_clear"
+            android:title="@string/pref_title_diagnostics_clear"
+            app:icon="@drawable/ic_delete" />
+
+    </code.name.monkey.appthemehelper.common.prefs.supportv7.ATEPreferenceCategory>
+</androidx.preference.PreferenceScreen>
