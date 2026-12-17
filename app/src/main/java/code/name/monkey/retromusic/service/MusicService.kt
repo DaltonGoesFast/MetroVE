@@ -27,6 +27,7 @@ import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.*
 import android.os.Build.VERSION
 import android.os.Build.VERSION_CODES
@@ -107,6 +108,7 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
 import org.koin.java.KoinJavaComponent.get
 import java.util.*
+import java.util.concurrent.atomic.AtomicInteger
 
 
 /**
@@ -227,12 +229,26 @@ class MusicService : MediaBrowserServiceCompat(),
 
     private var queuesRestored = false
     private var scheduleSkips = 0
+    private val prepareGeneration = AtomicInteger()
+    private val playRequest = AtomicInteger()
+    private val scheduleSessionToken = AtomicInteger()
+    @Volatile private var prepareInFlight = false
+    @Volatile private var playWhenReady = false
+    @Volatile private var scheduledStartPending = false
+    @Volatile private var scheduleRecovering = false
+    private var scheduleStartRetries = 0
     private var schedulePauseReceiverRegistered = false
     private var pausedByUnplug = false
     private var enforcingScheduleVolume = false
     private var stallSampleProgress = -1
     private var stallUnchangedCount = 0
     private val stallHandler = Handler(Looper.getMainLooper())
+    private val scheduleRetryRunnable = Runnable {
+        scheduleRecovering = false
+        if (!scheduledStartPending || !PlaybackSchedule.shouldBePlaying()) return@Runnable
+        if (playingQueue.isEmpty()) return@Runnable
+        attemptScheduledPlayback("retry $scheduleStartRetries", reloadTrack = true)
+    }
     private val stallCheckRunnable = object : Runnable {
         override fun run() {
             if (!PlaybackSchedule.shouldBePlaying() || !isPlaying) {
@@ -433,6 +449,7 @@ class MusicService : MediaBrowserServiceCompat(),
             bluetoothConnectedRegistered = false
         }
         stopStallWatchdog()
+        stallHandler.removeCallbacks(scheduleRetryRunnable)
         mediaSession?.isActive = false
         quit()
         releaseResources()
@@ -805,6 +822,13 @@ class MusicService : MediaBrowserServiceCompat(),
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == ACTION_SCHEDULE_PLAY && PlaybackSchedule.shouldBePlaying()) {
+            if (intent.getBooleanExtra(EXTRA_SCHEDULE_FRESH_SESSION, false) &&
+                PlaybackSchedule.shuffleLibrary
+            ) {
+                // restoreState() is already in flight from onCreate. Do not let it
+                // open the saved queue on top of this fresh shuffle.
+                queuesRestored = true
+            }
             playbackScheduleResume = true
             promoteForegroundForSchedule()
         } else if (action == null &&
@@ -868,6 +892,15 @@ class MusicService : MediaBrowserServiceCompat(),
         } else {
             START_NOT_STICKY
         }
+    }
+
+    override fun onPlaybackError(what: Int, extra: Int): Boolean {
+        if (!scheduledStartPending || !PlaybackSchedule.shouldBePlaying()) {
+            prepareInFlight = false
+            playWhenReady = false
+            return false
+        }
+        return recoverScheduledPlayback(what, extra)
     }
 
     override fun onTrackEnded() {
@@ -954,9 +987,24 @@ class MusicService : MediaBrowserServiceCompat(),
     private fun openAndShuffleQueue(songs: List<Song>, startPlaying: Boolean) {
         DiagnosticLog.i("Queue", "schedule shuffle-all ${songs.size} songs")
         if (songs.isEmpty()) return
+        // Set the queue and shuffle once. Do not prepare a track here: openQueue()
+        // would load a song, then session start would load it again and reset() the
+        // player mid-prepare (MediaPlayer error -38).
+        originalPlayingQueue = ArrayList(songs)
+        playingQueue = ArrayList(songs)
         val startPosition = Random().nextInt(songs.size)
-        openQueue(songs, startPosition, startPlaying)
-        setShuffleMode(SHUFFLE_MODE_SHUFFLE)
+        if (shuffleMode != SHUFFLE_MODE_SHUFFLE) {
+            position = startPosition
+            setShuffleMode(SHUFFLE_MODE_SHUFFLE)
+        } else {
+            makeShuffleList(playingQueue, startPosition)
+            position = 0
+            handleAndSendChangeInternal(SHUFFLE_MODE_CHANGED)
+            notifyChange(QUEUE_CHANGED)
+        }
+        if (startPlaying) {
+            playSongAt(0)
+        }
     }
 
     @Synchronized
@@ -973,6 +1021,10 @@ class MusicService : MediaBrowserServiceCompat(),
     }
 
     fun pause(force: Boolean = false, clearScheduleResume: Boolean = true) {
+        playRequest.incrementAndGet()
+        cancelScheduledStartRetry()
+        playWhenReady = false
+        scheduledStartPending = false
         if (PlaybackSchedule.isEnabled && clearScheduleResume) {
             playbackScheduleResume = false
             pausedByUnplug = false
@@ -995,6 +1047,13 @@ class MusicService : MediaBrowserServiceCompat(),
             PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_WAITING_JACK)
             return
         }
+        if (prepareInFlight) {
+            // A track is already preparing. Starting another load resets the player
+            // and MediaPlayer reports error -38. Start once that prepare finishes.
+            playWhenReady = true
+            return
+        }
+        val prepared = playback?.isInitialized == true
         playbackManager.play { playSongAt(getPosition()) }
         if (notHandledMetaChangedForCurrentTrack) {
             handleChangeInternal(META_CHANGED)
@@ -1006,6 +1065,11 @@ class MusicService : MediaBrowserServiceCompat(),
             applyScheduleVolume()
             resetStallWatchdog()
             startStallWatchdog()
+        }
+        if (scheduledStartPending && isPlaying) {
+            onScheduledPlaybackConfirmed()
+        } else if (scheduledStartPending && prepared && !isPlaying) {
+            recoverScheduledPlayback(-38, 0)
         }
         notifyChange(PLAY_STATE_CHANGED)
     }
@@ -1022,40 +1086,16 @@ class MusicService : MediaBrowserServiceCompat(),
         // Every chromecast method needs to run on main thread or you are greeted with IllegalStateException
         // So it will use Main dispatcher
         // And by using Default dispatcher for local playback we are reduce the burden of main thread
+        val request = playRequest.get()
         serviceScope.launch(if (playbackManager.isLocalPlayback) Default else Main) {
             openTrackAndPrepareNextAt(position) { success ->
+                if (request != playRequest.get()) return@openTrackAndPrepareNextAt
                 if (success) {
                     scheduleSkips = 0
                     resetStallWatchdog()
                     play()
                 } else {
-                    val canSkip = PlaybackSchedule.shouldBePlaying() &&
-                        playingQueue.size > 1 &&
-                        scheduleSkips < playingQueue.size
-                    if (canSkip) {
-                        PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_UNPLAYABLE)
-                        DiagnosticLog.w(
-                            "Playback",
-                            "unplayable track at $position, skipping ($scheduleSkips)"
-                        )
-                        if (scheduleSkips == 0) {
-                            runOnUiThread {
-                                showToast(R.string.unplayable_file)
-                            }
-                        }
-                        scheduleSkips++
-                        val next = if (position + 1 >= playingQueue.size) 0 else position + 1
-                        playSongAt(next)
-                    } else {
-                        if (PlaybackSchedule.shouldBePlaying() && playingQueue.isNotEmpty()) {
-                            PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_GAVE_UP)
-                        }
-                        DiagnosticLog.e("Playback", "unplayable track at $position, gave up")
-                        scheduleSkips = 0
-                        runOnUiThread {
-                            showToast(R.string.unplayable_file)
-                        }
-                    }
+                    onScheduledTrackUnplayable(position)
                 }
             }
         }
@@ -1155,46 +1195,55 @@ class MusicService : MediaBrowserServiceCompat(),
     }
 
     private suspend fun restoreQueuesAndPositionIfNecessary() {
-        if (!queuesRestored && playingQueue.isEmpty()) {
-            withContext(IO) {
-                val restoredQueue =
-                    MusicPlaybackQueueStore.getInstance(this@MusicService).savedPlayingQueue
-                val restoredOriginalQueue =
-                    MusicPlaybackQueueStore.getInstance(this@MusicService).savedOriginalPlayingQueue
-                val restoredPosition =
-                    PreferenceManager.getDefaultSharedPreferences(this@MusicService).getInt(
-                        SAVED_POSITION, -1
-                    )
-                val restoredPositionInTrack =
-                    PreferenceManager.getDefaultSharedPreferences(this@MusicService).getInt(
-                        SAVED_POSITION_IN_TRACK, -1
-                    )
-                if (restoredQueue.size > 0 && restoredQueue.size == restoredOriginalQueue.size && restoredPosition != -1) {
-                    originalPlayingQueue = ArrayList(restoredOriginalQueue)
-                    playingQueue = ArrayList(restoredQueue)
-                    position = restoredPosition
-                    withContext(Main) {
-                        openCurrent {
-                            prepareNext()
-                            if (restoredPositionInTrack > 0) {
-                                seek(restoredPositionInTrack)
-                            }
-                            notHandledMetaChangedForCurrentTrack = true
-                            sendChangeInternal(META_CHANGED)
-                        }
-                        if (receivedHeadsetConnected) {
-                            play()
-                            receivedHeadsetConnected = false
-                        }
-                    }
-
-                    sendChangeInternal(QUEUE_CHANGED)
-                    mediaSession?.setQueueTitle(getString(R.string.now_playing_queue))
-                    mediaSession?.setQueue(playingQueue.toMediaSessionQueue())
-                }
-            }
-            queuesRestored = true
+        if (queuesRestored || playingQueue.isNotEmpty()) return
+        var restoredQueue: List<Song>
+        var restoredOriginalQueue: List<Song>
+        var restoredPosition: Int
+        var restoredPositionInTrack: Int
+        withContext(IO) {
+            restoredQueue =
+                MusicPlaybackQueueStore.getInstance(this@MusicService).savedPlayingQueue
+            restoredOriginalQueue =
+                MusicPlaybackQueueStore.getInstance(this@MusicService).savedOriginalPlayingQueue
+            restoredPosition =
+                PreferenceManager.getDefaultSharedPreferences(this@MusicService).getInt(
+                    SAVED_POSITION, -1
+                )
+            restoredPositionInTrack =
+                PreferenceManager.getDefaultSharedPreferences(this@MusicService).getInt(
+                    SAVED_POSITION_IN_TRACK, -1
+                )
         }
+        // A fresh shuffle session may have claimed the player while the saved
+        // queue was being read. Restoring now would load a second track.
+        if (queuesRestored || playingQueue.isNotEmpty()) {
+            queuesRestored = true
+            return
+        }
+        if (restoredQueue.isNotEmpty() &&
+            restoredQueue.size == restoredOriginalQueue.size &&
+            restoredPosition != -1
+        ) {
+            originalPlayingQueue = ArrayList(restoredOriginalQueue)
+            playingQueue = ArrayList(restoredQueue)
+            position = restoredPosition
+            openCurrent {
+                prepareNext()
+                if (restoredPositionInTrack > 0) {
+                    seek(restoredPositionInTrack)
+                }
+                notHandledMetaChangedForCurrentTrack = true
+                sendChangeInternal(META_CHANGED)
+            }
+            if (receivedHeadsetConnected) {
+                play()
+                receivedHeadsetConnected = false
+            }
+            sendChangeInternal(QUEUE_CHANGED)
+            mediaSession?.setQueueTitle(getString(R.string.now_playing_queue))
+            mediaSession?.setQueue(playingQueue.toMediaSessionQueue())
+        }
+        queuesRestored = true
     }
 
     fun runOnUiThread(runnable: Runnable?) {
@@ -1406,15 +1455,24 @@ class MusicService : MediaBrowserServiceCompat(),
             DiagnosticLog.i("Schedule", "session start skipped: window closed ($reason)")
             return
         }
+        val token = scheduleSessionToken.incrementAndGet()
         try {
             val shuffleLibrary = freshSession && PlaybackSchedule.shuffleLibrary
+            if (shuffleLibrary) {
+                queuesRestored = true
+                supersedeInFlightPrepare()
+            }
             if (!shuffleLibrary) {
                 restoreQueuesAndPositionIfNecessary()
             }
             if (shuffleLibrary || playingQueue.isEmpty()) {
                 val songs = withContext(IO) { RealSongRepository(this@MusicService).songs() }
+                if (token != scheduleSessionToken.get()) return
                 if (songs.isEmpty()) {
                     if (shuffleLibrary) {
+                        // The library query can be empty before the media store is ready.
+                        // Fall back to the saved queue instead of starting silence.
+                        queuesRestored = false
                         restoreQueuesAndPositionIfNecessary()
                     }
                     if (playingQueue.isEmpty()) {
@@ -1444,6 +1502,7 @@ class MusicService : MediaBrowserServiceCompat(),
                 )
                 return
             }
+            if (token != scheduleSessionToken.get()) return
             pausedByUnplug = false
             applyScheduleVolume()
             PlaybackSchedule.recordStart()
@@ -1451,7 +1510,12 @@ class MusicService : MediaBrowserServiceCompat(),
                 "Schedule",
                 "session started ($reason, fresh=$freshSession, tracks=${playingQueue.size})"
             )
-            play()
+            // A fresh shuffle must load the new queue once. play() on an already
+            // initialized player would resume the previous song instead.
+            startScheduledPlayback(
+                reason,
+                reloadTrack = freshSession && PlaybackSchedule.shuffleLibrary,
+            )
         } catch (e: Exception) {
             DiagnosticLog.e("Schedule", "session start failed ($reason)", e)
             logE(e)
@@ -1616,7 +1680,6 @@ class MusicService : MediaBrowserServiceCompat(),
         isForeground = false
     }
 
-    @Synchronized
     private fun openCurrent(completion: (success: Boolean) -> Unit) {
         val force = if (!trackEndedByCrossfade) {
             true
@@ -1624,9 +1687,146 @@ class MusicService : MediaBrowserServiceCompat(),
             trackEndedByCrossfade = false
             false
         }
+        val generation = prepareGeneration.incrementAndGet()
+        val request = playRequest.get()
+        prepareInFlight = true
         playbackManager.setDataSource(currentSong, force) { success ->
+            if (generation != prepareGeneration.get()) return@setDataSource
+            prepareInFlight = false
+            val startAfter = playWhenReady && success && request == playRequest.get()
+            if (!success) playWhenReady = false
             completion(success)
+            if (startAfter) {
+                playWhenReady = false
+                play()
+            }
         }
+    }
+
+    private fun supersedeInFlightPrepare() {
+        prepareGeneration.incrementAndGet()
+        prepareInFlight = false
+        playWhenReady = false
+    }
+
+    private fun startScheduledPlayback(reason: String, reloadTrack: Boolean) {
+        cancelScheduledStartRetry()
+        scheduledStartPending = true
+        scheduleStartRetries = 0
+        attemptScheduledPlayback(reason, reloadTrack)
+    }
+
+    private fun attemptScheduledPlayback(reason: String, reloadTrack: Boolean) {
+        if (!PlaybackSchedule.shouldBePlaying() || playingQueue.isEmpty()) return
+        if (scheduleBlocksWithoutJack()) {
+            play()
+            return
+        }
+        DiagnosticLog.i(
+            "Schedule",
+            "scheduled play attempt ($reason) \"${currentSong.title}\""
+        )
+        playbackManager.requestAudioFocus()
+        if (reloadTrack) {
+            playSongAt(getPosition())
+        } else {
+            play()
+        }
+    }
+
+    private fun onScheduledPlaybackConfirmed() {
+        if (!scheduledStartPending || !isPlaying) return
+        cancelScheduledStartRetry()
+        scheduledStartPending = false
+        scheduleStartRetries = 0
+        DiagnosticLog.i(
+            "Schedule",
+            "playback started (isPlaying=true) \"${currentSong.title}\""
+        )
+    }
+
+    private fun recoverScheduledPlayback(what: Int, extra: Int): Boolean {
+        if (!scheduledStartPending || !PlaybackSchedule.shouldBePlaying()) return false
+        if (scheduleRecovering) return true
+        scheduleRecovering = true
+        prepareInFlight = false
+        playWhenReady = false
+        val trackFailed = isTrackFailure(what, extra)
+        if (trackFailed || scheduleStartRetries >= SCHEDULE_START_MAX_RETRIES) {
+            scheduleRecovering = false
+            val why = if (trackFailed) "track failed" else "retries exhausted"
+            DiagnosticLog.w(
+                "Schedule",
+                "scheduled play $why (what=$what extra=$extra), skipping"
+            )
+            scheduleStartRetries = 0
+            onScheduledTrackUnplayable(getPosition())
+            return true
+        }
+        scheduleStartRetries++
+        val delayMs = SCHEDULE_RETRY_BACKOFF_MS * scheduleStartRetries
+        DiagnosticLog.w(
+            "Schedule",
+            "scheduled play retry $scheduleStartRetries in ${delayMs}ms (what=$what extra=$extra)"
+        )
+        stallHandler.removeCallbacks(scheduleRetryRunnable)
+        stallHandler.postDelayed(scheduleRetryRunnable, delayMs)
+        return true
+    }
+
+    private fun onScheduledTrackUnplayable(position: Int) {
+        playWhenReady = false
+        val canSkip = PlaybackSchedule.shouldBePlaying() &&
+            playingQueue.size > 1 &&
+            scheduleSkips < playingQueue.size
+        if (canSkip) {
+            PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_UNPLAYABLE)
+            DiagnosticLog.w(
+                "Playback",
+                "unplayable track at $position, skipping ($scheduleSkips)"
+            )
+            if (scheduleSkips == 0) {
+                runOnUiThread {
+                    showToast(R.string.unplayable_file)
+                }
+            }
+            scheduleSkips++
+            val next = if (position + 1 >= playingQueue.size) 0 else position + 1
+            if (scheduledStartPending) {
+                DiagnosticLog.i(
+                    "Schedule",
+                    "scheduled play attempt (next track) \"${getSongAt(next).title}\""
+                )
+            }
+            playSongAt(next)
+        } else {
+            if (PlaybackSchedule.shouldBePlaying() && playingQueue.isNotEmpty()) {
+                PlaybackSchedule.recordProblem(PlaybackSchedule.PROBLEM_GAVE_UP)
+            }
+            DiagnosticLog.e("Playback", "unplayable track at $position, gave up")
+            scheduleSkips = 0
+            scheduledStartPending = false
+            cancelScheduledStartRetry()
+            runOnUiThread {
+                showToast(R.string.unplayable_file)
+            }
+        }
+    }
+
+    private fun isTrackFailure(what: Int, extra: Int): Boolean {
+        return what == MediaPlayer.MEDIA_ERROR_IO ||
+            what == MediaPlayer.MEDIA_ERROR_MALFORMED ||
+            what == MediaPlayer.MEDIA_ERROR_UNSUPPORTED ||
+            what == MediaPlayer.MEDIA_ERROR_TIMED_OUT ||
+            extra == MediaPlayer.MEDIA_ERROR_IO ||
+            extra == MediaPlayer.MEDIA_ERROR_MALFORMED ||
+            extra == MediaPlayer.MEDIA_ERROR_UNSUPPORTED ||
+            extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT
+    }
+
+    private fun cancelScheduledStartRetry() {
+        scheduleRecovering = false
+        stallHandler.removeCallbacks(scheduleRetryRunnable)
     }
 
     fun switchToLocalPlayback() {
@@ -1855,5 +2055,7 @@ class MusicService : MediaBrowserServiceCompat(),
                 or PlaybackStateCompat.ACTION_SEEK_TO)
         private const val STALL_SAMPLE_MS = 20_000L
         private const val STALL_TICKS_BEFORE_SKIP = 3
+        private const val SCHEDULE_START_MAX_RETRIES = 3
+        private const val SCHEDULE_RETRY_BACKOFF_MS = 400L
     }
 }

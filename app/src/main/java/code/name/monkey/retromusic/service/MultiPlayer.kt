@@ -69,6 +69,8 @@ class MultiPlayer(context: Context) : LocalPlayback(context) {
      * @param path The path of the file, or the http/rtsp URL of the stream you want to play
      */
     override fun setNextDataSource(path: String?) {
+        // setNextMediaPlayer during Preparing is INVALID_OPERATION (-38).
+        if (!isInitialized) return
         try {
             mCurrentMediaPlayer.setNextMediaPlayer(null)
         } catch (e: IllegalArgumentException) {
@@ -119,6 +121,7 @@ class MultiPlayer(context: Context) : LocalPlayback(context) {
      * Starts or resumes playback.
      */
     override fun start(): Boolean {
+        if (!isInitialized) return false
         super.start()
         return try {
             mCurrentMediaPlayer.start()
@@ -250,13 +253,39 @@ class MultiPlayer(context: Context) : LocalPlayback(context) {
         get() = mCurrentMediaPlayer.audioSessionId
 
     override fun onError(mp: MediaPlayer, what: Int, extra: Int): Boolean {
+        if (mp != mCurrentMediaPlayer) {
+            DiagnosticLog.e("Playback", "MediaPlayer error on next player what=$what extra=$extra")
+            if (mp == mNextMediaPlayer) {
+                try {
+                    mCurrentMediaPlayer.setNextMediaPlayer(null)
+                } catch (_: Exception) {
+                }
+                mNextMediaPlayer?.release()
+                mNextMediaPlayer = null
+            }
+            return true
+        }
+        // Invalidate the in-flight prepare so its onPrepared cannot call start,
+        // seek, or getDuration after this player is released.
+        abandonSourceCallbacks()
         isInitialized = false
-        mCurrentMediaPlayer.release()
+        try {
+            mp.setOnErrorListener(null)
+            mp.setOnCompletionListener(null)
+            mp.setOnPreparedListener(null)
+        } catch (_: Exception) {
+        }
+        try {
+            mp.release()
+        } catch (_: Exception) {
+        }
         mCurrentMediaPlayer = MediaPlayer()
         mCurrentMediaPlayer.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
-        context.showToast(R.string.unplayable_file)
         logE(what.toString() + extra)
         DiagnosticLog.e("Playback", "MediaPlayer error what=$what extra=$extra")
+        val handled = callbacks?.onPlaybackError(what, extra) == true
+        if (handled) return true
+        context.showToast(R.string.unplayable_file)
         return false
     }
 

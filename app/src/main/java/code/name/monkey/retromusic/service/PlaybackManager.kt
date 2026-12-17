@@ -53,6 +53,10 @@ class PlaybackManager(val context: Context) {
         playback?.callbacks = callbacks
     }
 
+    fun requestAudioFocus() {
+        playback?.requestAudioFocus()
+    }
+
     fun play(onNotInitialized: () -> Unit) {
         if (playback != null && !playback!!.isPlaying) {
             if (!playback!!.isInitialized) {
