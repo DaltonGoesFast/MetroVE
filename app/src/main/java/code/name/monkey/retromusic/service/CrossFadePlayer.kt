@@ -219,6 +219,16 @@ class CrossFadePlayer(context: Context) : LocalPlayback(context) {
         }
     }
 
+    private fun releasePlayer(player: MediaPlayer) {
+        try {
+            player.setOnPreparedListener(null)
+            player.setOnCompletionListener(null)
+            player.setOnErrorListener(null)
+            player.release()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun getCurrentPlayer(): MediaPlayer? {
         return when (currentPlayer) {
             CurrentPlayer.PLAYER_ONE -> {
@@ -278,15 +288,25 @@ class CrossFadePlayer(context: Context) : LocalPlayback(context) {
     }
 
     override fun onError(mp: MediaPlayer?, what: Int, extra: Int): Boolean {
+        abandonSourceCallbacks()
         mIsInitialized = false
-        mp?.release()
+        hasDataSource = false
+        if (mp != null && mp !== player1 && mp !== player2) {
+            releasePlayer(mp)
+        }
+        releasePlayer(player1)
+        releasePlayer(player2)
         player1 = MediaPlayer()
         player2 = MediaPlayer()
-        mIsInitialized = true
-        mp?.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
-        context.showToast(R.string.unplayable_file)
+        player1.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+        player2.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+        currentPlayer = CurrentPlayer.PLAYER_ONE
         logE(what.toString() + extra)
         DiagnosticLog.e("Playback", "MediaPlayer error what=$what extra=$extra")
+        val handled = callbacks?.onPlaybackError(what, extra) == true
+        if (handled) return true
+        mIsInitialized = true
+        context.showToast(R.string.unplayable_file)
         return false
     }
 

@@ -35,6 +35,12 @@ interface Playback {
 
     fun start(): Boolean
 
+    /**
+     * Requests audio focus without starting the player. Scheduled playback asks
+     * before prepare so focus is held while the track is loading.
+     */
+    fun requestAudioFocus(): Boolean
+
     fun stop()
 
     fun release()
@@ -65,5 +71,10 @@ interface Playback {
         fun onTrackEndedWithCrossfade()
 
         fun onPlayStateChanged()
+
+        /**
+         * @return true when the error was handled and [onTrackEnded] must not run
+         */
+        fun onPlaybackError(what: Int, extra: Int): Boolean
     }
 }
