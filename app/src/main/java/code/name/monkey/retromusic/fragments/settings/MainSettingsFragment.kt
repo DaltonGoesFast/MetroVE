@@ -40,6 +40,7 @@ class MainSettingsFragment : Fragment(), View.OnClickListener {
                 R.id.notificationSettings -> R.id.action_mainSettingsFragment_to_notificationSettingsFragment
                 R.id.otherSettings -> R.id.action_mainSettingsFragment_to_otherSettingsFragment
                 R.id.diagnosticsSettings -> R.id.action_mainSettingsFragment_to_diagnosticsSettingsFragment
+                R.id.updateSettings -> R.id.action_mainSettingsFragment_to_updateSettingsFragment
                 R.id.aboutSettings -> R.id.action_mainSettingsFragment_to_aboutActivity
                 R.id.nowPlayingSettings -> R.id.action_mainSettingsFragment_to_nowPlayingSettingsFragment
                 R.id.backup_restore_settings -> R.id.action_mainSettingsFragment_to_backupFragment
@@ -68,6 +69,7 @@ class MainSettingsFragment : Fragment(), View.OnClickListener {
         binding.notificationSettings.setOnClickListener(this)
         binding.otherSettings.setOnClickListener(this)
         binding.diagnosticsSettings.setOnClickListener(this)
+        binding.updateSettings.setOnClickListener(this)
         binding.aboutSettings.setOnClickListener(this)
         binding.backupRestoreSettings.setOnClickListener(this)
 
