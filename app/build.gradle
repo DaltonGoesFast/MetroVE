@@ -15,8 +15,8 @@ android {
         vectorDrawables.useSupportLibrary = true
 
         applicationId 'io.github.muntashirakon.Music'
-        versionCode 10608
-        versionName '6.1.5'
+        versionCode 10609
+        versionName '6.1.6'
 
         multiDexEnabled true
     }
